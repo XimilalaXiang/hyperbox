@@ -9,4 +9,6 @@ pub mod network;
 pub mod open;
 pub mod power;
 mod registry;
+pub mod shortcut;
 pub mod system;
+pub mod toast_activator;

@@ -114,6 +114,14 @@ void hyperbox_app_watch_launcher(QQmlApplicationEngine &engine, int socket)
 #endif
 }
 
+// Raises the window for a Windows toast activation, from its COM thread.
+void hyperbox_app_notification_activated()
+{
+    if (!qApp)
+        return;
+    QMetaObject::invokeMethod(qApp, [] { hyperbox_app_activate_window({}); }, Qt::QueuedConnection);
+}
+
 // From any thread (D-Bus activation, docs/adr/0009): shows the window on the GUI thread and,
 // for the Compose action, starts a new message; for a mailto: link (`mailto`: its fields as
 // JSON), a new message from it (Main.qml).

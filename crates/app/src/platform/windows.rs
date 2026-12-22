@@ -97,6 +97,18 @@ impl Platform for Windows {
         }
     }
 
+    fn start_notification_activator(&self) {
+        if let Err(e) = hyperbox_desktop::windows::toast_activator::start() {
+            log::warn!("the Windows toast activator did not start: {e}");
+        }
+    }
+
+    fn watch_notification_activations(&self) {
+        hyperbox_desktop::windows::toast_activator::set_handler(|| {
+            crate::instance::notification_activated();
+        });
+    }
+
     /// The app draws to the window's top edge, as Windows 11's own apps do; the window buttons
     /// are the app's (`WindowButtons.qml`, `cpp/window_frame.cpp`).
     fn content_under_title_bar(&self) -> bool {

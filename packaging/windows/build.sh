@@ -66,7 +66,8 @@ fi
 vpk "[win]" pack --yes --packId Hyperbox --packTitle Hyperbox --packAuthors Hyperbox \
   --packVersion "$version" --channel "$channel" --packDir "$work/Hyperbox" \
   --mainExe hyperbox.exe --icon crates/desktop/data/icons/windows/hyperbox.ico \
-  --runtime "$runtime" --shortcuts Desktop,StartMenuRoot --outputDir "$out" \
+  --runtime "$runtime" --shortcuts Desktop,StartMenuRoot --aumid email.hyperbox.Hyperbox \
+  --outputDir "$out" \
   ${sign_args[@]+"${sign_args[@]}"}
 # Every file people download names its version (owner, 2026-12-05).
 mv -f "$out/Hyperbox-$channel-Setup.exe" "$out/Hyperbox-$version-$channel-Setup.exe"

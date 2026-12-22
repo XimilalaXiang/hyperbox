@@ -87,6 +87,9 @@ fn main() {
         hyperbox::analytics::start();
     }
     hyperbox::service::set_mode(mode);
+    if instance.is_some() {
+        platform.start_notification_activator();
+    }
     hyperbox::agents::start();
     let qml_preview = hyperbox::qml_dev::requested();
     if qml_preview {
@@ -115,6 +118,7 @@ fn main() {
         platform.prepare_main_window(engine.as_mut());
         if let Some(primary) = &instance {
             primary.watch(engine);
+            platform.watch_notification_activations();
             platform.serve_launches();
             if launch != hyperbox_desktop::launch::Launch::Open {
                 hyperbox::instance::launch("", &launch);

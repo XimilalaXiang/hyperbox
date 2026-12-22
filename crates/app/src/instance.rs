@@ -43,6 +43,7 @@ mod ffi {
         fn hyperbox_app_activate_window(token: &QString);
         fn hyperbox_app_watch_launcher(engine: Pin<&mut QQmlApplicationEngine>, socket: i32);
         fn hyperbox_app_launch(token: &QString, compose: bool, mailto: &QString);
+        fn hyperbox_app_notification_activated();
     }
 }
 
@@ -63,6 +64,11 @@ pub fn launch(token: &str, launch: &Launch) {
 /// Raises the main window for a desktop notification click. Call on the GUI thread.
 pub(crate) fn activate_window(token: &cxx_qt_lib::QString) {
     ffi::hyperbox_app_activate_window(token);
+}
+
+/// Raises the main window for a Windows notification activation from a COM thread.
+pub(crate) fn notification_activated() {
+    ffi::hyperbox_app_notification_activated();
 }
 
 /// A launch for the owner's socket, before the activation token (empty without one):
