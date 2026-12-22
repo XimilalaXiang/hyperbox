@@ -36,7 +36,8 @@ Item {
         events.mouseClick(item, item.width / 2, item.height / 2, Qt.LeftButton, Qt.NoModifier, -1)
     }
     function tooltipOf(control) {
-        return Array.from(control.data).find(d => d.delay !== undefined && d.text !== undefined)
+        // Made by a Loader the first time the button wants it; null before.
+        return Array.from(control.data).map(d => d.item).find(d => d?.delay !== undefined && d.text !== undefined) ?? null
     }
     TestEvent { id: events }
 
@@ -96,7 +97,7 @@ Item {
                   check(test.log.length === 2, "a click on the disabled Move does nothing")
                   events.mouseMove(move, move.width / 2, move.height / 2, -1, Qt.NoButton, Qt.NoModifier)
               } },
-            { what: "hover shows the disabled Move's reason", until: () => test.tooltipOf(test.button(bar, "Move")).opened,
+            { what: "hover shows the disabled Move's reason", until: () => test.tooltipOf(test.button(bar, "Move"))?.opened ?? false,
               then: () => {
                   const tip = test.tooltipOf(test.button(bar, "Move"))
                   check(tip.text === "Pick threads from one account to move them." && tip.kbd === "", "the tooltip gives the reason, with no key")
@@ -107,7 +108,7 @@ Item {
                   bar.showMoveReason()
                   check(test.tooltipOf(test.button(bar, "Move")).delay === 0, "V shows the reason at once")
               } },
-            { what: "V shows the reason", until: () => test.tooltipOf(test.button(bar, "Move")).opened,
+            { what: "V shows the reason", until: () => test.tooltipOf(test.button(bar, "Move"))?.opened ?? false,
               then: () => {
                   bar.moveReasonShown = false
                   palette.open()

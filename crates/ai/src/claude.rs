@@ -141,11 +141,12 @@ pub(crate) fn args(task: &Task, schema: &str, strict_mcp: bool) -> Vec<OsString>
 
 async fn status(env: &Env) -> BackendStatus {
     let backend = AiBackend::ClaudeCode;
-    let Some(program) = env.find(backend) else {
-        return BackendStatus::not_installed(backend);
+    let program = match env.program(backend) {
+        Ok(program) => program,
+        Err(missing) => return BackendStatus::not_installed(backend, missing),
     };
     let Ok(cwd) = env.work_dir(backend) else {
-        return BackendStatus::installed(backend, program, None, SignIn::Unknown);
+        return BackendStatus::installed(backend, program.path, None, SignIn::Unknown);
     };
     let vars = env.vars_for(&program);
     let limit = Duration::from_secs(15);
@@ -173,7 +174,7 @@ async fn status(env: &Env) -> BackendStatus {
         },
         None => SignIn::Unknown,
     };
-    BackendStatus::installed(backend, program, version, signed_in)
+    BackendStatus::installed(backend, program.path, version, signed_in)
 }
 
 /// Reads Claude Code's stream: `system` (`init`, `api_retry`), `stream_event` (the partial

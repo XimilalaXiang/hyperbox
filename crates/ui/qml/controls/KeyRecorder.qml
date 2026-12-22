@@ -211,7 +211,7 @@ Item {
                     to: 1
                     duration: 1200
                     loops: Animation.Infinite
-                    running: Theme.motionScale > 0 && dot.visible && root.visible && root.showField
+                    running: Theme.motionScale > 0 && dot.visible && root.visible && root.showField && root.WindowExposure.exposed
                     onRunningChanged: if (!running) dot.phase = 0
                 }
             }

@@ -11,6 +11,7 @@
 //! the sync, the reader, an action and IDLE all wait, and the rates halve once per throttle,
 //! not once per connection.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use hyperbox_net::{Budget, Gate, Lane, Limiter, Pass};
@@ -28,6 +29,9 @@ pub(crate) struct Limits {
     gate: Gate,
     commands: Limiter,
     bytes: Limiter,
+    /// The server refused this password as SASL PLAIN and took it with LOGIN: the next
+    /// connections start with LOGIN, so a server never counts a refused sign-in for each one.
+    login_only: AtomicBool,
 }
 
 impl Limits {
@@ -36,6 +40,7 @@ impl Limits {
             gate: Gate::default(),
             commands: Limiter::new(budget(limits.commands)),
             bytes: Limiter::new(budget(limits.bytes)),
+            login_only: AtomicBool::new(false),
         }
     }
 
@@ -44,6 +49,14 @@ impl Limits {
             bytes: None,
             commands: None,
         })
+    }
+
+    pub(crate) fn login_only(&self) -> bool {
+        self.login_only.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn set_login_only(&self) {
+        self.login_only.store(true, Ordering::Relaxed);
     }
 
     /// Before a command: waits while a throttle holds the account, then for one command unit

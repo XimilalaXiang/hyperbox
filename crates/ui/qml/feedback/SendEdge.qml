@@ -38,7 +38,7 @@ Item {
         && !ringFade.running && !bandFade.running && !sweep.running && !sealing.running
 
     // The light can be seen: the host shows, in a window on screen, inside the page's view.
-    readonly property bool seen: visible && (Window.window?.visible ?? false) && inView
+    readonly property bool seen: visible && WindowExposure.exposed && inView
     readonly property bool inView: {
         if (!viewport) return true
         viewport.contentY; viewport.contentHeight; viewport.height; height // mapToItem is not tracked

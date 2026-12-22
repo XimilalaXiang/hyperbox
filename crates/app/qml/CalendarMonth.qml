@@ -645,17 +645,24 @@ Item {
                                         FocusRing { visible: chip.activeFocus; radius: parent.radius }
                                     }
                                 }
-                                Button {
-                                    id: more
-                                    objectName: row.weeks.named ? "monthMore_" + cell.dayNumber : ""
-                                    visible: cell.entries.length > cell.shown
-                                    size: "sm"; variant: "ghost"; text: qsTr("+%1 more").arg(cell.entries.length - cell.shown)
-                                    tooltip: qsTr("Show all events for this day")
-                                    Keys.onReturnPressed: month.showDay(cell, more)
-                                    Keys.onEnterPressed: month.showDay(cell, more)
-                                    Keys.onSpacePressed: month.showDay(cell, more)
-                                    Accessible.onPressAction: month.showDay(cell, more)
-                                    onClicked: month.showDay(cell, more, more.mapToItem(cell, pressX, pressY))
+                                // Made for the first day that needs it, then kept: few days do.
+                                Loader {
+                                    readonly property bool wanted: cell.entries.length > cell.shown
+                                    property bool made: false
+                                    onWantedChanged: if (wanted) made = true
+                                    active: made || wanted
+                                    visible: wanted
+                                    sourceComponent: Button {
+                                        id: more
+                                        objectName: row.weeks.named ? "monthMore_" + cell.dayNumber : ""
+                                        size: "sm"; variant: "ghost"; text: qsTr("+%1 more").arg(cell.entries.length - cell.shown)
+                                        tooltip: qsTr("Show all events for this day")
+                                        Keys.onReturnPressed: month.showDay(cell, more)
+                                        Keys.onEnterPressed: month.showDay(cell, more)
+                                        Keys.onSpacePressed: month.showDay(cell, more)
+                                        Accessible.onPressAction: month.showDay(cell, more)
+                                        onClicked: month.showDay(cell, more, more.mapToItem(cell, pressX, pressY))
+                                    }
                                 }
                                 Item { Layout.fillHeight: true }
                             }

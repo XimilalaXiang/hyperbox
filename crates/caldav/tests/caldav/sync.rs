@@ -1151,3 +1151,75 @@ async fn a_skipped_object_is_fetched_by_href_with_a_multiget() {
         .unwrap_err();
     assert!(matches!(err, Error::Rejected(_)), "{err:?}");
 }
+
+#[tokio::test]
+async fn non_webdav_initial_sync_collection_answers_fall_back_to_listing() {
+    let cases = [
+        (200, "<html><body>Not supported</body></html>", "text/html"),
+        (200, "", "text/plain"),
+        (
+            200,
+            r#"<?xml version="1.0" encoding="utf-8"?><d:error xmlns:d="DAV:"/>"#,
+            "application/xml",
+        ),
+        (
+            207,
+            r#"<?xml version="1.0" encoding="utf-8"?><d:multistatus xmlns:d="DAV:"/>"#,
+            "application/xml",
+        ),
+        (412, "", "text/plain"),
+        (422, "", "text/plain"),
+    ];
+    for (status, body, content_type) in cases {
+        let account = Account::fastmail(|c| {
+            events(c, 2);
+            c.sync_response = Some((status, body.into(), content_type));
+        })
+        .await;
+        let mut store = Store::default();
+
+        account.sync(PERSONAL, &mut store).await.unwrap();
+
+        assert_eq!(store.uids(), ["e1", "e2"], "status={status} body={body:?}");
+        assert!(
+            store
+                .cursor
+                .as_ref()
+                .is_some_and(|c| c.0.starts_with("ctag:")),
+            "status={status} cursor={:?}",
+            store.cursor
+        );
+    }
+}
+
+#[tokio::test]
+async fn non_webdav_delta_sync_collection_answer_still_fails_with_server_error() {
+    let account = Account::fastmail(|c| events(c, 2)).await;
+    let mut store = Store::default();
+    account.sync(PERSONAL, &mut store).await.unwrap();
+    let before = store.cursor.clone();
+    account.edit(PERSONAL, |c| {
+        c.sync_response = Some((200, "<html>proxy glitch</html>".into(), "text/html"));
+    });
+
+    let err = account.sync(PERSONAL, &mut store).await.unwrap_err();
+
+    assert!(matches!(err, Error::Server { .. }), "{err:?}");
+    assert_eq!(store.cursor, before);
+    assert_eq!(store.uids(), ["e1", "e2"]);
+}
+
+#[tokio::test]
+async fn captive_portal_html_on_every_request_still_fails_and_removes_nothing() {
+    let account = Account::fastmail(|c| events(c, 2)).await;
+    let mut store = Store::default();
+    account.sync(PERSONAL, &mut store).await.unwrap();
+    store.cursor = None;
+    let personal = format!("/dav/calendars/user/{FASTMAIL}/{PERSONAL}");
+    account.fake.state(HOST).pages.push(personal);
+
+    let err = account.sync(PERSONAL, &mut store).await.unwrap_err();
+
+    assert!(matches!(err, Error::Server { .. }), "{err:?}");
+    assert_eq!(store.uids(), ["e1", "e2"]);
+}

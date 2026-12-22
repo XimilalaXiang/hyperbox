@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use crate::backend::AiBackend;
+use crate::command::Missing;
 
 /// One model option reported by an ACP backend's session setup.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,6 +18,8 @@ pub struct BackendStatus {
     pub backend: AiBackend,
     /// `None` when Hyperbox cannot find the backend.
     pub install: Option<Install>,
+    /// Why there is no `install`.
+    pub missing: Option<Missing>,
     pub signed_in: SignIn,
     /// Models discovered dynamically from the backend (empty when the backend uses static choices).
     pub models: Vec<ModelOption>,
@@ -39,10 +42,11 @@ pub enum SignIn {
 }
 
 impl BackendStatus {
-    pub(crate) fn not_installed(backend: AiBackend) -> BackendStatus {
+    pub(crate) fn not_installed(backend: AiBackend, missing: Missing) -> BackendStatus {
         BackendStatus {
             backend,
             install: None,
+            missing: Some(missing),
             signed_in: SignIn::Unknown,
             models: Vec::new(),
         }
@@ -57,6 +61,7 @@ impl BackendStatus {
         BackendStatus {
             backend,
             install: Some(Install { path, version }),
+            missing: None,
             signed_in,
             models: Vec::new(),
         }

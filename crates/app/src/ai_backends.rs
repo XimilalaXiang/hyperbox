@@ -22,11 +22,16 @@ pub mod qobject {
         /// Settings shows: `state` is `""` before the first look, then `ready`, `signedOut`,
         /// `unknown` (installed; the sign-in check gave no clear answer) or `missing`; a model's
         /// `id` is `""` for the backend's own default; `install` is the backend's install page and
-        /// `signIn` the command that signs in to it.
+        /// `signIn` the command that signs in to it. `command` is the person's own command that
+        /// the look used, `path` the program it found, and `problem` why the command starts
+        /// nothing: `unreadable`, or `noProgram` with the name in `program`.
         #[qproperty(QString, backends_json, READ, NOTIFY, cxx_name = "backendsJson")]
         /// For tests and captures: the only folders searched, separated by `:`, so that only
         /// fake backends are found. Empty: `PATH` and the installers' folders.
         #[qproperty(QString, search_path, READ, WRITE, NOTIFY, cxx_name = "searchPath")]
+        /// The person's own commands, `{ "<id>": "<command>" }` (`hyperbox_ai::Command`); the
+        /// next look uses them.
+        #[qproperty(QString, commands, READ, WRITE, NOTIFY)]
         type AiBackends = super::AiBackendsRust;
 
         /// Looks for the backends again; the answer comes in `backendsJson`.
@@ -44,13 +49,28 @@ pub mod qobject {
 }
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 use std::pin::Pin;
 
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
-use hyperbox_ai::{AiBackend, BackendStatus, Env, ModelOption, SignIn};
+use hyperbox_ai::{AiBackend, BackendStatus, Env, Missing, ModelOption, SignIn};
 use serde_json::{Value, json};
+
+use crate::ai_run;
+use crate::diagnostics::typed_path;
+
+/// What decides which programs a look finds: an answer for another one is stale.
+#[derive(Default, Clone, PartialEq, Eq)]
+struct Setup {
+    search_path: String,
+    commands: String,
+}
+
+impl Setup {
+    fn env(&self) -> Env {
+        ai_run::env(&self.search_path, &self.commands)
+    }
+}
 
 #[derive(Default)]
 pub struct AiBackendsRust {
@@ -58,42 +78,58 @@ pub struct AiBackendsRust {
     looked: bool,
     backends_json: QString,
     search_path: QString,
+    commands: QString,
     /// The newest look: an older answer that comes late is dropped.
     generation: u64,
     /// The latest backend statuses, kept so cached dynamic models can update `backends_json`.
     statuses: Vec<BackendStatus>,
+    /// What the look that gave `statuses` used.
+    statuses_setup: Setup,
     /// Non-empty dynamic models already fetched for a backend, kept across status refreshes.
     models_cache: HashMap<AiBackend, Vec<ModelOption>>,
     /// Backends whose dynamic model fetch is currently running.
     models_in_flight: HashSet<AiBackend>,
-    /// The `search_path` that `models_cache` belongs to.
-    models_search_path: String,
+    /// What `models_cache` belongs to.
+    models_setup: Setup,
 }
 
 impl AiBackendsRust {
-    fn reset_models_cache_if_needed(&mut self, search_path: &str) {
-        if self.models_search_path != search_path {
-            self.models_cache.clear();
-            self.models_in_flight.clear();
-            self.models_search_path = search_path.to_owned();
+    fn setup(&self) -> Setup {
+        Setup {
+            search_path: self.search_path.to_string(),
+            commands: self.commands.to_string(),
         }
     }
 
-    fn can_start_model_load(&mut self, backend: AiBackend, search_path: &str) -> bool {
-        self.reset_models_cache_if_needed(search_path);
+    fn page_json(&self) -> QString {
+        let commands = ai_run::commands_by_backend(&self.statuses_setup.commands);
+        let value = tools_value(&self.statuses, &commands, &self.models_cache);
+        QString::from(value.to_string().as_str())
+    }
+
+    fn reset_models_cache_if_needed(&mut self, setup: &Setup) {
+        if self.models_setup != *setup {
+            self.models_cache.clear();
+            self.models_in_flight.clear();
+            self.models_setup = setup.clone();
+        }
+    }
+
+    fn can_start_model_load(&mut self, backend: AiBackend, setup: &Setup) -> bool {
+        self.reset_models_cache_if_needed(setup);
         !self.models_cache.contains_key(&backend) && !self.models_in_flight.contains(&backend)
     }
 
     /// Finishes one dynamic model fetch. Empty answers (timeout, error, not signed in yet) and
-    /// answers for a stale `search_path` are not cached so later retries can fill the picker.
+    /// answers for a stale setup are not cached so later retries can fill the picker.
     fn finish_model_load(
         &mut self,
         backend: AiBackend,
-        search_path: &str,
-        current_search_path: &str,
+        setup: &Setup,
+        current: &Setup,
         models: Vec<ModelOption>,
     ) -> bool {
-        if current_search_path != search_path {
+        if current != setup {
             return false;
         }
         self.models_in_flight.remove(&backend);
@@ -110,6 +146,7 @@ fn install_page(backend: AiBackend) -> &'static str {
     match backend {
         AiBackend::ClaudeCode => "https://code.claude.com/docs/en/setup",
         AiBackend::Codex => "https://developers.openai.com/codex/cli",
+        AiBackend::OpenCode => "https://opencode.ai/docs",
         _ => "",
     }
 }
@@ -119,6 +156,7 @@ fn sign_in_command(backend: AiBackend) -> &'static str {
     match backend {
         AiBackend::ClaudeCode => "claude auth login",
         AiBackend::Codex => "codex login",
+        AiBackend::OpenCode => "opencode auth login",
         _ => "",
     }
 }
@@ -139,6 +177,7 @@ fn state(status: Option<&BackendStatus>) -> &'static str {
 /// Every backend, in the order Settings shows, with its status when a look found one.
 fn tools_value(
     statuses: &[BackendStatus],
+    commands: &HashMap<AiBackend, String>,
     cached_models: &HashMap<AiBackend, Vec<ModelOption>>,
 ) -> Value {
     Value::Array(
@@ -166,6 +205,15 @@ fn tools_value(
                         .map(|m| json!({ "id": m.id.unwrap_or(""), "name": m.name }))
                         .collect()
                 };
+                let path = status
+                    .and_then(|s| s.install.as_ref())
+                    .map(|i| typed_path(&i.path))
+                    .unwrap_or_default();
+                let (problem, program) = match status.and_then(|s| s.missing.as_ref()) {
+                    Some(Missing::Unreadable) => ("unreadable", ""),
+                    Some(Missing::NoProgram(name)) => ("noProgram", name.as_str()),
+                    Some(Missing::NotInstalled) | None => ("", ""),
+                };
                 json!({
                     "id": backend.id(),
                     "name": backend.name(),
@@ -174,21 +222,14 @@ fn tools_value(
                     "models": models,
                     "install": install_page(backend),
                     "signIn": sign_in_command(backend),
+                    "command": commands.get(&backend).map_or("", String::as_str),
+                    "path": path,
+                    "problem": problem,
+                    "program": program,
                 })
             })
             .collect(),
     )
-}
-
-/// How the backends are found: the usual folders, or only the folders a test gives.
-fn env(search_path: &str) -> Env {
-    let work_root = hyperbox_core::profile::home().join("ai");
-    if search_path.is_empty() {
-        Env::new(work_root)
-    } else {
-        let dirs: Vec<PathBuf> = std::env::split_paths(search_path).collect();
-        Env::with_search_path(work_root, dirs)
-    }
 }
 
 /// Every backend's status, the backends checked side by side.
@@ -239,9 +280,8 @@ fn look_models(driver: Box<dyn hyperbox_ai::Driver>) -> Vec<ModelOption> {
 
 impl cxx_qt::Initialize for qobject::AiBackends {
     fn initialize(mut self: Pin<&mut Self>) {
-        let empty = HashMap::new();
-        self.as_mut().rust_mut().backends_json =
-            QString::from(tools_value(&[], &empty).to_string().as_str());
+        let json = self.rust().page_json();
+        self.as_mut().rust_mut().backends_json = json;
     }
 }
 
@@ -252,8 +292,8 @@ impl qobject::AiBackends {
             rust.generation += 1;
             rust.generation
         };
-        let search_path = self.search_path().to_string();
-        let env = env(&search_path);
+        let setup = self.rust().setup();
+        let env = setup.env();
         if !self.rust().looking {
             self.as_mut().rust_mut().looking = true;
             self.as_mut().looking_changed();
@@ -264,7 +304,7 @@ impl qobject::AiBackends {
             for s in &statuses {
                 log::info!("ai: {} {}", s.backend.id(), state(Some(s)));
             }
-            let _ = qt.queue(move |backends| backends.answer(generation, search_path, statuses));
+            let _ = qt.queue(move |backends| backends.answer(generation, setup, statuses));
         });
     }
 
@@ -272,15 +312,15 @@ impl qobject::AiBackends {
         let Some(backend) = AiBackend::from_id(&backend_id.to_string()) else {
             return;
         };
-        let search_path = self.search_path().to_string();
+        let setup = self.rust().setup();
         if !self
             .as_mut()
             .rust_mut()
-            .can_start_model_load(backend, &search_path)
+            .can_start_model_load(backend, &setup)
         {
             return;
         }
-        let driver = hyperbox_ai::driver(backend, env(&search_path));
+        let driver = hyperbox_ai::driver(backend, setup.env());
         if !driver.has_dynamic_models() {
             return;
         }
@@ -288,14 +328,14 @@ impl qobject::AiBackends {
         let qt = self.qt_thread();
         std::thread::spawn(move || {
             let models = look_models(driver);
-            let _ = qt.queue(move |backends| backends.models_ready(backend, search_path, models));
+            let _ = qt.queue(move |backends| backends.models_ready(backend, setup, models));
         });
     }
 
     fn answer(
         mut self: Pin<&mut Self>,
         generation: u64,
-        search_path: String,
+        setup: Setup,
         statuses: Vec<BackendStatus>,
     ) {
         if generation != self.rust().generation {
@@ -303,10 +343,10 @@ impl qobject::AiBackends {
         }
         {
             let mut rust = self.as_mut().rust_mut();
-            rust.reset_models_cache_if_needed(&search_path);
+            rust.reset_models_cache_if_needed(&setup);
             rust.statuses = statuses;
-            let json = tools_value(&rust.statuses, &rust.models_cache).to_string();
-            rust.backends_json = QString::from(json.as_str());
+            rust.statuses_setup = setup;
+            rust.backends_json = rust.page_json();
             rust.looked = true;
             rust.looking = false;
         }
@@ -318,15 +358,14 @@ impl qobject::AiBackends {
     fn models_ready(
         mut self: Pin<&mut Self>,
         backend: AiBackend,
-        search_path: String,
+        setup: Setup,
         models: Vec<ModelOption>,
     ) {
-        let current_search_path = self.search_path().to_string();
+        let current = self.rust().setup();
         let changed = {
             let mut rust = self.as_mut().rust_mut();
-            if rust.finish_model_load(backend, &search_path, &current_search_path, models) {
-                let json = tools_value(&rust.statuses, &rust.models_cache).to_string();
-                rust.backends_json = QString::from(json.as_str());
+            if rust.finish_model_load(backend, &setup, &current, models) {
+                rust.backends_json = rust.page_json();
                 true
             } else {
                 false
@@ -342,6 +381,7 @@ impl qobject::AiBackends {
 mod tests {
     use super::*;
     use hyperbox_ai::Install;
+    use std::path::PathBuf;
 
     fn status(backend: AiBackend, installed: bool, signed_in: SignIn) -> BackendStatus {
         BackendStatus {
@@ -350,6 +390,7 @@ mod tests {
                 path: PathBuf::from("/opt/fake/bin").join(backend.program()),
                 version: Some("1.2.3".into()),
             }),
+            missing: (!installed).then_some(Missing::NotInstalled),
             signed_in,
             models: Vec::new(),
         }
@@ -381,6 +422,7 @@ mod tests {
         let value = tools_value(
             &[status(AiBackend::Codex, true, SignIn::No)],
             &HashMap::new(),
+            &HashMap::new(),
         );
         let backends = value.as_array().unwrap();
         assert_eq!(backends.len(), AiBackend::ALL.len());
@@ -394,8 +436,27 @@ mod tests {
             assert_eq!(backend["models"][0]["id"], "", "the default comes first");
             assert!(backend["install"].as_str().unwrap().starts_with("https://"));
         }
-        // No path of the person's reaches the page.
-        assert!(!value.to_string().contains("/opt/fake"));
+        assert_eq!(backends[1]["path"], "/opt/fake/bin/codex");
+        assert_eq!(backends[1]["problem"], "");
+    }
+
+    #[test]
+    fn a_wrong_command_says_what_is_wrong() {
+        let mut wrong = status(AiBackend::Codex, false, SignIn::Unknown);
+        wrong.missing = Some(Missing::NoProgram("~/bin/codex".into()));
+        let mut open = status(AiBackend::ClaudeCode, false, SignIn::Unknown);
+        open.missing = Some(Missing::Unreadable);
+        let commands = ai_run::commands_by_backend(
+            r#"{ "codex": "A=1 ~/bin/codex", "claude": "'claude", "other": "x" }"#,
+        );
+        assert_eq!(commands.len(), 2);
+        let value = tools_value(&[wrong, open], &commands, &HashMap::new());
+        assert_eq!(value[0]["problem"], "unreadable");
+        assert_eq!(value[1]["problem"], "noProgram");
+        assert_eq!(value[1]["program"], "~/bin/codex");
+        assert_eq!(value[1]["command"], "A=1 ~/bin/codex");
+        assert_eq!(value[2]["command"], "");
+        assert!(ai_run::commands_by_backend("not JSON").is_empty());
     }
 
     #[test]
@@ -411,7 +472,7 @@ mod tests {
                 name: "Dynamic Model".into(),
             },
         ];
-        let value = tools_value(&[s], &HashMap::new());
+        let value = tools_value(&[s], &HashMap::new(), &HashMap::new());
         let backends = value.as_array().unwrap();
         let codex = &backends[1];
         assert_eq!(codex["models"][0]["id"], "");
@@ -436,7 +497,7 @@ mod tests {
                 },
             ],
         );
-        let value = tools_value(&[s], &cache);
+        let value = tools_value(&[s], &HashMap::new(), &cache);
         let backends = value.as_array().unwrap();
         let codex = &backends[1];
         assert_eq!(codex["models"][0]["id"], "");
@@ -447,13 +508,18 @@ mod tests {
     #[test]
     fn empty_model_answer_is_not_cached_and_can_retry() {
         let mut state = AiBackendsRust::default();
-        assert!(state.can_start_model_load(AiBackend::Codex, ""));
+        let usual = Setup::default();
+        let other = Setup {
+            commands: r#"{"codex":"/other/codex"}"#.into(),
+            ..Setup::default()
+        };
+        assert!(state.can_start_model_load(AiBackend::Codex, &usual));
         state.models_in_flight.insert(AiBackend::Codex);
-        assert!(!state.can_start_model_load(AiBackend::Codex, ""));
+        assert!(!state.can_start_model_load(AiBackend::Codex, &usual));
 
         // Timeout or unauthenticated fetch returns empty: must not cache.
-        assert!(!state.finish_model_load(AiBackend::Codex, "", "", Vec::new()));
-        assert!(state.can_start_model_load(AiBackend::Codex, ""));
+        assert!(!state.finish_model_load(AiBackend::Codex, &usual, &usual, Vec::new()));
+        assert!(state.can_start_model_load(AiBackend::Codex, &usual));
 
         // Subsequent non-empty fetch is cached and blocks redundant reloads.
         state.models_in_flight.insert(AiBackend::Codex);
@@ -467,22 +533,22 @@ mod tests {
                 name: "Dyn 1".into(),
             },
         ];
-        assert!(state.finish_model_load(AiBackend::Codex, "", "", fetched));
-        assert!(!state.can_start_model_load(AiBackend::Codex, ""));
+        assert!(state.finish_model_load(AiBackend::Codex, &usual, &usual, fetched));
+        assert!(!state.can_start_model_load(AiBackend::Codex, &usual));
 
-        // Stale search_path completion does not overwrite or clear the newer in-flight load.
-        assert!(state.can_start_model_load(AiBackend::Codex, "/other"));
+        // A stale completion does not overwrite or clear the newer in-flight load.
+        assert!(state.can_start_model_load(AiBackend::Codex, &other));
         state.models_in_flight.insert(AiBackend::Codex);
         assert!(!state.finish_model_load(
             AiBackend::Codex,
-            "",
-            "/other",
+            &usual,
+            &other,
             vec![ModelOption {
                 id: Some("stale".into()),
                 name: "Stale".into(),
             }],
         ));
-        assert!(!state.can_start_model_load(AiBackend::Codex, "/other"));
+        assert!(!state.can_start_model_load(AiBackend::Codex, &other));
         assert!(!state.models_cache.contains_key(&AiBackend::Codex));
     }
 }

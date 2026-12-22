@@ -92,7 +92,7 @@ ColumnLayout {
 
             // hb-pulse: 1 → 0.6 over duration-pulse, alternating, after the row's stagger.
             SequentialAnimation {
-                running: root.moving && root.visible
+                running: root.moving && root.visible && root.WindowExposure.exposed
                 onRunningChanged: if (!running) skeletonRow.opacity = Qt.binding(() => root.moving ? 1 : 0.8)
                 PauseAnimation { duration: skeletonRow.index * Theme.timing.staggerSkeleton }
                 SequentialAnimation {

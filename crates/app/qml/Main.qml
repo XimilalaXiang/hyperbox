@@ -225,6 +225,8 @@ Window {
         property bool enabled: false
         property string backend: ""
         property string model: ""
+        // The person's own command per backend (AiBackends.commands).
+        property string commands: ""
         // The key was `tool` before the backend had its own name: a saved choice moves once.
         Component.onCompleted: {
             const old = value("tool", "")
@@ -717,19 +719,19 @@ Window {
     // Shows the window in front, from the tray.
     function bringToFront() {
         openWindow()
-        show()
         raise()
         requestActivate()
     }
 
     property bool opened: false
-    // A notification, the tray or a launch (instance.cpp) shows a hidden window in the normal
-    // state (owner, 2026-12-02). A hidden window keeps its maximized state, and a tiling desktop
-    // (Hyprland) fills the screen when a window asks to open maximized.
+    // A notification, the tray or a launch (instance.cpp) shows a hidden or minimized window as it
+    // was before: maximized, or in the normal state (#493). No show() after it: that puts a
+    // maximized window in the normal state.
     function openWindow() {
-        if (opened && visible) return
+        if (opened && visible && visibility !== Window.Minimized) return
         if (!opened) placeWindow()
-        showNormal()
+        if (placement.maximized) showMaximized()
+        else showNormal()
         opened = true
     }
     function placeWindow() {

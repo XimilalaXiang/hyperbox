@@ -17,6 +17,7 @@ use tokio::time::{Instant, sleep_until, timeout};
 use tokio_util::sync::{CancellationToken, DropGuard};
 
 use crate::backend::{AiBackend, valid_model};
+use crate::command::Program;
 use crate::env::Env;
 use crate::error::{AiError, FailKind};
 use crate::task::{Answer, MAX_PROMPT_BYTES, Task};
@@ -148,7 +149,7 @@ pub(crate) fn progress(events: &mpsc::Sender<Event>, event: Event) {
 
 /// What a backend needs before it starts the process.
 pub(crate) struct Prepared {
-    pub program: PathBuf,
+    pub program: Program,
     pub cwd: PathBuf,
     pub vars: Vec<(OsString, OsString)>,
     pub schema: String,
@@ -162,7 +163,7 @@ pub(crate) fn prepare(env: &Env, backend: AiBackend, task: &Task) -> Result<Prep
     {
         return Err(AiError::Failed(FailKind::BadTask));
     }
-    let program = env.find(backend).ok_or(AiError::NotInstalled)?;
+    let program = env.program(backend).map_err(|_| AiError::NotInstalled)?;
     let cwd = match &task.workspace {
         Some(folder) => folder.clone(),
         None => env.work_dir(backend).map_err(|e| {
@@ -193,7 +194,7 @@ pub(crate) fn shorten(text: &str) -> String {
 /// One process start.
 pub(crate) struct Launch {
     pub backend: AiBackend,
-    pub program: PathBuf,
+    pub program: Program,
     pub args: Vec<OsString>,
     pub stdin: Vec<u8>,
     pub cwd: PathBuf,
@@ -372,8 +373,9 @@ pub(crate) async fn log_stderr(
 }
 
 pub(crate) async fn spawn(launch: &Launch) -> Result<Child, AiError> {
-    let mut command = Command::new(&launch.program);
+    let mut command = Command::new(&launch.program.path);
     command
+        .args(&launch.program.args)
         .args(&launch.args)
         .current_dir(&launch.cwd)
         .env_clear()
@@ -411,15 +413,16 @@ async fn spawn_command(command: &mut Command, backend: AiBackend) -> Result<Chil
 /// `None` when it did not start or did not end in time.
 pub(crate) async fn run_short(
     backend: AiBackend,
-    program: &std::path::Path,
+    program: &Program,
     args: &[&str],
     cwd: &std::path::Path,
     vars: &[(OsString, OsString)],
     limit: Duration,
 ) -> Option<(Option<i32>, String)> {
     const MAX: usize = 64 * 1024;
-    let mut command = Command::new(program);
+    let mut command = Command::new(&program.path);
     command
+        .args(&program.args)
         .args(args)
         .current_dir(cwd)
         .env_clear()

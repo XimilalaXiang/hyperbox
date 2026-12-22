@@ -12,7 +12,9 @@ import "../../../ui/tests/support"
 // its home and settings there).
 //   TMPDIR=<scratch> hyperbox-capture file://$PWD/crates/app/tests/capture/AiBackendsApp.qml <dir>/ready-dark-1280x800.png
 // Views: off, looking (the first look still runs), ready (Claude Code signed in), signedout
-// (Codex chosen, not signed in), missing (no tool on this computer). Before it saves, the capture
+// (Codex chosen, not signed in), missing (no tool on this computer); with Advanced open: advanced
+// (no command), command (one with a variable, works), wrong (no such program), quote (cannot be
+// read), notatool (another program), notfound (OpenCode chosen, not installed). Before it saves, the capture
 // prints what LayoutAudit finds wrong ("layout: …" lines).
 Item {
     id: test
@@ -35,10 +37,14 @@ Item {
         look.setValue("motion", "full")
         look.sync()
         ai.setValue("enabled", test.view !== "off")
-        ai.setValue("backend", test.view === "signedout" ? "codex" : "")
+        const command = ({ command: "FAKE_SIGN_IN=yes my-codex run", wrong: "~/.local/bin/codex2",
+                           quote: "FAKE_SIGN_IN='yes codex", notatool: "other" })[test.view]
+        ai.setValue("backend", test.view === "signedout" || command ? "codex" : test.view === "notfound" ? "opencode" : "")
+        ai.setValue("commands", command ? JSON.stringify({ codex: command }) : "")
         ai.setValue("model", "")
         ai.sync()
         AiBackends.searchPath = test.fakes + ({ looking: "slow", missing: "none" }[test.view] ?? "mixed")
+        if (command) AiBackends.searchPath += ":" + test.fakes + "custom"
         mainLoader.active = true
     }
     Loader {
@@ -66,6 +72,8 @@ Item {
         if (view === "off") return !!named("useAiSwitch")
         if (view === "looking") return !!named("aiLooking")
         if (view === "missing") return !!named("aiMissingRow")
+        if (["advanced", "command"].includes(view) && !named("aiCommandField")) named("aiAdvancedToggle")?.clicked()
+        if (["advanced", "command", "wrong", "quote", "notatool", "notfound"].includes(view)) return !!named("aiCommandField")
         return !!named("aiBackendSelect")
     }
     function shoot() {

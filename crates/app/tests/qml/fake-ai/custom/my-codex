@@ -1,0 +1,10 @@
+#!/bin/sh
+# A fake Codex outside the search path, for a command that a person sets: signed in only with
+# the variable FAKE_SIGN_IN=yes and the argument `run` before Codex's own.
+[ "$1" = run ] || exit 2
+shift
+case "$1 $2" in
+    "--version "*) echo "codex-cli 0.151.0" ;;
+    "login status") [ "$FAKE_SIGN_IN" = yes ] ;;
+    *) exit 2 ;;
+esac

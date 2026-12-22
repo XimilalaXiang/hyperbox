@@ -155,7 +155,7 @@ What one Agent may do in each Account: separate actions for mail (search and rea
 _Avoid_: Permissions, scopes, grants
 
 **AI backend**:
-The AI agent program on this computer that Hyperbox runs for an AI task (Claude Code or Codex), with its own sign-in and the model chosen in Settings › AI; each task sends only what it needs (docs/adr/0024). In code `AiBackend`, driven by a `Driver`. An Agent uses Hyperbox; Hyperbox uses an AI backend.
+The AI agent program on this computer that Hyperbox runs for an AI task (Claude Code, Codex or OpenCode), with its own sign-in and the model chosen in Settings › AI; each task sends only what it needs (docs/adr/0024). In code `AiBackend`, driven by a `Driver`. An Agent uses Hyperbox; Hyperbox uses an AI backend.
 _Avoid_: AI tool, AI provider, assistant, LLM
 
 **Tool**:

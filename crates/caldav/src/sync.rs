@@ -338,14 +338,29 @@ impl CalDav {
                         "the calendar's sync token expired".into(),
                     ));
                 }
-                if round == 0 && unsupported(answer.status) {
+                if round == 0
+                    && (unsupported(answer.status) || (whole && unsupported_initial(answer.status)))
+                {
                     return Ok(None);
                 }
                 return Err(dav::failure(&answer));
             }
             let known = entries.len();
-            let (truncated, next) =
-                read_sync(collection, &dav::multistatus(&answer)?, &mut entries)?;
+            // Servers without RFC 6578 (for example cPanel) can answer an initial empty-token
+            // `sync-collection` with a 2xx body that is not WebDAV multistatus XML or carries
+            // no `DAV:sync-token`. Fall back to ctag/PROPFIND/calendar-query on that initial
+            // probe only; a delta or continuation error, or a foreign href (`Rejected`), still
+            // fails the run.
+            let multistatus = match dav::multistatus(&answer) {
+                Ok(multistatus) => multistatus,
+                Err(Error::Server { .. }) if whole && round == 0 => return Ok(None),
+                Err(e) => return Err(e),
+            };
+            let (truncated, next) = match read_sync(collection, &multistatus, &mut entries) {
+                Ok(parsed) => parsed,
+                Err(Error::Server { .. }) if whole && round == 0 => return Ok(None),
+                Err(e) => return Err(e),
+            };
             if !truncated {
                 let coverage = if !whole {
                     Coverage::Changes
@@ -888,6 +903,15 @@ fn unsupported(status: StatusCode) -> bool {
             | StatusCode::METHOD_NOT_ALLOWED
             | StatusCode::UNSUPPORTED_MEDIA_TYPE
             | StatusCode::NOT_IMPLEMENTED
+    )
+}
+
+/// Additional client statuses that refuse an initial empty-token `sync-collection` REPORT
+/// (when a token is present, 412 is handled as `CursorExpired` first).
+fn unsupported_initial(status: StatusCode) -> bool {
+    matches!(
+        status,
+        StatusCode::PRECONDITION_FAILED | StatusCode::UNPROCESSABLE_ENTITY
     )
 }
 

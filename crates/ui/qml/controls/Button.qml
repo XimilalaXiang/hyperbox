@@ -90,20 +90,21 @@ T.Button {
     // full-width button) centers it, as .hb-btn does. The implicit width is the sum of the parts at
     // their natural widths, not the Row's: the Row narrows with a cut label, and the button would
     // then ask its layout for less again.
+    // The icons, the spinner and the tooltip are made when the button first needs them: most buttons
+    // have none, and a page holds hundreds of buttons.
     contentItem: Item {
         // The icons and the gaps beside the label. From what the button shows, not the parts'
         // `visible`: that follows the button's own, and a hidden button would change its width.
         readonly property bool hasIcon: control.icon.name !== ""
         readonly property bool hasLabel: control.text !== ""
         readonly property bool hasTrailing: control.trailingIcon !== ""
-        readonly property real iconsWidth: (hasIcon ? leadIcon.width + (hasLabel ? row.spacing : 0) : 0)
-            + (hasTrailing ? (hasLabel ? row.spacing : 0) + trailIcon.width : 0)
+        readonly property real iconsWidth: (hasIcon ? control.iconSize + (hasLabel ? row.spacing : 0) : 0)
+            + (hasTrailing ? (hasLabel ? row.spacing : 0) + control.iconSize : 0)
             + (hasIcon && hasTrailing && !hasLabel ? row.spacing : 0)
         implicitWidth: iconsWidth + control.labelWidth
         implicitHeight: row.implicitHeight
         // The label and the spinner cross-fade over duration-fast (the Add account motion spec, T3a).
-        opacity: control.loading ? 0 : 1
-        Behavior on opacity { NumberAnimation { duration: Theme.duration.fast * Theme.motionScale } }
+        opacity: 1 - control.spinnerShown
 
         Row {
             id: row
@@ -111,14 +112,16 @@ T.Button {
             anchors.horizontalCenter: control.leading ? undefined : parent.horizontalCenter
             anchors.left: control.leading ? parent.left : undefined
             spacing: control.spacing
-            Icon {
-                id: leadIcon
-                visible: control.icon.name !== ""
+            Loader {
+                active: control.icon.name !== ""
+                visible: active
                 anchors.verticalCenter: parent.verticalCenter
-                name: control.icon.name
-                rotation: control.iconRotation
-                size: control.iconSize
-                color: control.foreground
+                sourceComponent: Icon {
+                    name: control.icon.name
+                    rotation: control.iconRotation
+                    size: control.iconSize
+                    color: control.foreground
+                }
             }
             Label {
                 id: label
@@ -130,27 +133,25 @@ T.Button {
                 // width is reset keeps its elided line.
                 width: control.cut ? Math.max(0, row.parent.width - row.parent.iconsWidth) : undefined
                 elide: control.cut ? Text.ElideRight : Text.ElideNone
-                style: control.size === "sm" ? Theme.text.labelSm : control.size === "lg" ? control.largeLabel : Theme.text.label
+                style: control.size === "sm" ? Theme.text.labelSm : Theme.text.label
+                // bundle.css sets the large button to 14 px; there is no token for it.
+                font.pixelSize: control.size === "lg" ? Theme.px(14) : style.font.pixelSize
                 color: control.foreground
                 text: control.text
             }
-            Icon {
-                id: trailIcon
-                visible: control.trailingIcon !== ""
+            Loader {
+                active: control.trailingIcon !== ""
+                visible: active
                 anchors.verticalCenter: parent.verticalCenter
-                name: control.trailingIcon
-                rotation: control.trailingRotation
-                size: control.iconSize
-                color: control.foreground
-                Behavior on rotation { NumberAnimation { duration: Theme.duration.fast * Theme.motionScale; easing.type: Easing.OutCubic } }
+                sourceComponent: Icon {
+                    name: control.trailingIcon
+                    rotation: control.trailingRotation
+                    size: control.iconSize
+                    color: control.foreground
+                    Behavior on rotation { NumberAnimation { duration: Theme.duration.fast * Theme.motionScale; easing.type: Easing.OutCubic } }
+                }
             }
         }
-    }
-
-    // bundle.css sets the large button to 14 px; there is no token for it.
-    readonly property QtObject largeLabel: Theme.TextStyle {
-        font: Qt.font({ family: Theme.fontSans, pixelSize: Theme.px(14), weight: 500 })
-        lineHeight: Theme.px(16)
     }
 
     background: Rectangle {
@@ -180,16 +181,20 @@ T.Button {
         }
     }
 
-    Spinner {
+    // How far the spinner has faded in over the label: 0 to 1.
+    property real spinnerShown: loading ? 1 : 0
+    Behavior on spinnerShown { NumberAnimation { duration: Theme.duration.fast * Theme.motionScale } }
+    Loader {
         id: spinner
-        visible: opacity > 0
-        opacity: control.loading ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: Theme.duration.fast * Theme.motionScale } }
+        active: control.loading || control.spinnerShown > 0
+        opacity: control.spinnerShown
         anchors.centerIn: parent
-        size: 14
-        label: control.loadingLabel
-        labelStyle: control.size === "sm" ? Theme.text.labelSm : Theme.text.label
-        color: control.onInverse ? control.foreground : control.filled ? Theme.fgOnPrimary : control.variant === "danger" ? Theme.danger : Theme.fgMuted
+        sourceComponent: Spinner {
+            size: 14
+            label: control.loadingLabel
+            labelStyle: control.size === "sm" ? Theme.text.labelSm : Theme.text.label
+            color: control.onInverse ? control.foreground : control.filled ? Theme.fgOnPrimary : control.variant === "danger" ? Theme.danger : Theme.fgMuted
+        }
     }
 
     // A disabled button gets no hover of its own: its parent's pointer, inside this button. A
@@ -204,12 +209,20 @@ T.Button {
     readonly property bool pointerOver: hovered
         || (parentHover.hovered && control.visible && control.contains(control.mapFromItem(control.parent, parentHover.point.position)))
 
-    Tooltip {
-        // Before `visible`: a tooltip shown from outside (tooltipShown) opens with no delay.
-        delay: control.tooltipShown || TooltipState.open > 0 ? 0 : Theme.timing.delayTooltip
-        visible: control.tooltipShown || ((control.kbd !== "" || control.tooltip !== "" || control.labelTruncated) && (control.pointerOver || control.visualFocus))
-        text: control.tooltip !== "" ? control.tooltip : control.text
-        kbd: control.enabled ? control.kbd : ""
-        y: control.tooltipAbove ? -height - Theme.space2 : control.height + Theme.space2
+    // Kept once made, so it can fade out (as in IconButton).
+    readonly property bool tooltipWanted: tooltipShown || ((kbd !== "" || tooltip !== "" || labelTruncated) && (pointerOver || visualFocus))
+    property bool tooltipMade: false
+    onTooltipWantedChanged: if (tooltipWanted) tooltipMade = true
+    Loader {
+        active: control.tooltipMade || control.tooltipWanted
+        sourceComponent: Tooltip {
+            parent: control
+            // Before `visible`: a tooltip shown from outside (tooltipShown) opens with no delay.
+            delay: control.tooltipShown || TooltipState.open > 0 ? 0 : Theme.timing.delayTooltip
+            visible: control.tooltipWanted
+            text: control.tooltip !== "" ? control.tooltip : control.text
+            kbd: control.enabled ? control.kbd : ""
+            y: control.tooltipAbove ? -height - Theme.space2 : control.height + Theme.space2
+        }
     }
 }

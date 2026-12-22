@@ -34,8 +34,9 @@ Rectangle {
         height: root.height
         radius: root.radius
         color: Theme.accentSolid
-        XAnimator on x {
-            running: sweep.visible && root.visible
+        XAnimator {
+            target: sweep
+            running: sweep.visible && root.visible && root.WindowExposure.exposed
             loops: Animation.Infinite
             from: -sweep.width
             to: root.width

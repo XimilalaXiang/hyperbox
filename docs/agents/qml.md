@@ -41,6 +41,8 @@ Each lesson cost an agent time once. The rule comes first, then the reason.
 
 ## Animations
 - An animation in a hidden part still runs and makes the render loop sync on every vsync (the app idled at 24% CPU). Every animation's `running` includes the part's `visible` (as `Spinner` and `ProgressLine` do). Count running animations through each object's `data` (`tst_SkeletonHidden`).
+- An item's `visible` stays true when its window is hidden or minimized, and an endless animation there wakes the GUI thread at the display's refresh rate (a sync spinner: 4% CPU in the tray). Every endless loop also binds `running` to `root.WindowExposure.exposed`, and `tst_LoopsInHiddenWindow` checks the kit's loops. Write an animator with `target:`, not `on x`: a test cannot reach a value source.
+- A Loader that is the root of a component resolves a plain `source: "X.qml"` from the file that makes the instance. Use `Qt.resolvedUrl("X.qml")` there.
 - A host that binds a kit `Spinner`'s `visible` replaces the spinner's own rule. A decorative spinner draws nothing at motion scale 0; a loading state shows a still icon there. Capture new states at reduced motion too.
 - Never give a Behavior an `OpacityAnimator` with a zero duration: it never writes its end value back. Use a `NumberAnimation` for a fade that can be instant, and test the drawn `opacity` (`tst_ScrollBarReach`).
 - A Shape whose dash pattern or offset changes re-strokes on the CPU and polishes on every frame.

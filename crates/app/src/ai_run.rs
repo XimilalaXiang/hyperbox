@@ -14,7 +14,7 @@
 //! ```ignore
 //! let spec = Spec {
 //!     backend,
-//!     env: ai_run::env(""),
+//!     env: ai_run::env("", ""),
 //!     task: Box::new(move |_| task),
 //!     tools: false,
 //!     answer_steps: &[("body", "writing")],
@@ -27,6 +27,7 @@
 //! properties when [`Runs::is_current`]; `ai_done` starts with [`Runs::ended`]. The kit's
 //! `AiLog` and `AiStep` (Hyperbox.Ui) show them.
 
+use std::collections::HashMap;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -277,7 +278,9 @@ impl<T: Threading> Clone for Tell<T> {
 pub fn error_text(backend: &str, error: &AiError, thing: &str) -> String {
     match error {
         AiError::NotInstalled => {
-            format!("{backend} is not on this computer. Install it, then try again.")
+            format!(
+                "Hyperbox cannot start {backend}. Install it, or correct its command in Settings › AI."
+            )
         }
         AiError::NotSignedIn => {
             format!("{backend} is not signed in. Sign in to it in a terminal, then try again.")
@@ -298,20 +301,35 @@ pub fn error_text(backend: &str, error: &AiError, thing: &str) -> String {
 }
 
 /// How the AI backends are found: the usual folders, or only the folders a test gives (so a
-/// real backend is never found or started in a test).
-pub fn env(search_path: &str) -> Env {
+/// real backend is never found or started in a test), or the person's own commands (Settings › AI ›
+/// Advanced): `{ "<backend id>": "<command>" }`.
+pub fn env(search_path: &str, commands: &str) -> Env {
     let work_root = hyperbox_core::profile::home().join("ai");
-    if search_path.is_empty() {
+    let env = if search_path.is_empty() {
         Env::new(work_root)
     } else {
         Env::with_search_path(work_root, std::env::split_paths(search_path).collect())
-    }
+    };
+    commands_by_backend(commands)
+        .into_iter()
+        .fold(env, |env, (backend, command)| {
+            env.with_command(backend, &command)
+        })
+}
+
+/// The commands of the setting; one that cannot be read counts as not set.
+pub fn commands_by_backend(json: &str) -> HashMap<AiBackend, String> {
+    serde_json::from_str::<HashMap<String, String>>(json)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(id, command)| Some((AiBackend::from_id(&id)?, command)))
+        .collect()
 }
 
 /// The chosen backend (Settings › AI), or the first one on this computer.
 pub fn pick_backend(id: &str, env: &Env) -> AiBackend {
     AiBackend::from_id(id)
-        .or_else(|| AiBackend::ALL.into_iter().find(|b| env.find(*b).is_some()))
+        .or_else(|| AiBackend::ALL.into_iter().find(|b| env.program(*b).is_ok()))
         .unwrap_or(AiBackend::ClaudeCode)
 }
 

@@ -12,6 +12,7 @@ mod stacks;
 pub use stacks::{native_stack, run_started};
 
 use std::ffi::{CStr, c_char};
+use std::path::Path;
 
 use hyperbox_core::profile;
 use hyperbox_desktop::info;
@@ -111,14 +112,18 @@ pub fn report_url() -> String {
 
 /// The logs folder as a person types it (`~/.hyperbox/logs`).
 pub fn logs_folder() -> String {
-    let logs = profile::logs();
+    typed_path(&profile::logs())
+}
+
+/// A path as a person types it: the home folder is `~`.
+pub fn typed_path(path: &Path) -> String {
     std::env::home_dir()
         .and_then(|home| {
-            logs.strip_prefix(home)
+            path.strip_prefix(home)
                 .ok()
                 .map(|rest| format!("~/{}", rest.display()))
         })
-        .unwrap_or_else(|| logs.display().to_string())
+        .unwrap_or_else(|| path.display().to_string())
 }
 
 /// The kernel's name, release and machine, as `uname -srm` prints them.

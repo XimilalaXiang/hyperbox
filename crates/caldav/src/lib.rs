@@ -41,7 +41,8 @@ mod sync;
 mod write;
 mod xml;
 
-use std::sync::{Arc, OnceLock};
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use hyperbox_core::contract::Result;
 use reqwest::Url;
@@ -67,6 +68,10 @@ pub struct CalDav {
     address: String,
     /// Who sends invitations and answers, asked before each write until it is known.
     scheduling: OnceLock<Scheduling>,
+    /// Collections whose `DAV:supported-report-set` explicitly omitted `DAV:sync-collection`,
+    /// keyed by canonical collection path. Skips the doomed `REPORT sync-collection` probe on
+    /// snapshots until a later calendar listing advertises support.
+    no_sync_collection: Mutex<HashSet<String>>,
 }
 
 impl CalDav {
@@ -88,6 +93,7 @@ impl CalDav {
             page_size: sync::BATCH,
             address: String::new(),
             scheduling: OnceLock::new(),
+            no_sync_collection: Mutex::new(HashSet::new()),
         })
     }
 
@@ -113,4 +119,29 @@ impl CalDav {
             .filter(|name| !name.trim().is_empty())
             .collect()
     }
+
+    pub(crate) fn record_sync_collection_support(&self, href: &str, supported: bool) {
+        let key = collection_key(href);
+        let mut unsupported = self
+            .no_sync_collection
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if supported {
+            unsupported.remove(&key);
+        } else {
+            unsupported.insert(key);
+        }
+    }
+
+    pub(crate) fn knows_no_sync_collection(&self, collection: &Url) -> bool {
+        let key = collection_key(collection.path());
+        self.no_sync_collection
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&key)
+    }
+}
+
+fn collection_key(path: &str) -> String {
+    href::key(path).trim_end_matches('/').to_owned()
 }

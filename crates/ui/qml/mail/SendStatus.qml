@@ -36,7 +36,7 @@ Item {
 
     // The face on show; the other one fades out of the last change.
     property Item shown: faceA
-    readonly property bool moving: Theme.motionScale > 0 && !capped && visible && (Window.window?.visible ?? false)
+    readonly property bool moving: Theme.motionScale > 0 && !capped && visible && WindowExposure.exposed
 
     // The width that the layout gives the slot: the shown face's, or the motion between two faces.
     property real shownWidth: 0

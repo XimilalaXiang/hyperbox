@@ -507,7 +507,7 @@ pub fn is_oauthbearer(decoded: &str) -> bool {
         && rest == format!("auth=Bearer {TOKEN}\x01\x01")
 }
 
-/// AUTHENTICATE PLAIN, XOAUTH2 or OAUTHBEARER, with or without an initial response. A failed
+/// AUTHENTICATE PLAIN, LOGIN, XOAUTH2 or OAUTHBEARER, with or without an initial response. A failed
 /// XOAUTH2 sends an error challenge first, as Gmail does; a failed OAUTHBEARER sends the RFC
 /// 7628 challenge with `openid-configuration`, as Fastmail does, and wants `%x01` back.
 async fn authenticate<S>(
@@ -520,6 +520,23 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     let mechanism = word(args, 1);
+    if mechanism == "LOGIN" {
+        if args.len() > 2 {
+            return Some(format!("{tag} BAD LOGIN takes no initial response\r\n"));
+        }
+        let mut answers = Vec::new();
+        for challenge in ["VXNlcm5hbWU6", "UGFzc3dvcmQ6"] {
+            write(io, &format!("+ {challenge}\r\n")).await;
+            let line = read_line(io).await?;
+            answers.push(BASE64.decode(line.trim_end()).unwrap_or_default());
+        }
+        conn.authenticated = answers == [USER.as_bytes(), PASSWORD.as_bytes()];
+        return Some(if conn.authenticated {
+            format!("{tag} OK signed in\r\n")
+        } else {
+            format!("{tag} NO [AUTHENTICATIONFAILED] Invalid credentials\r\n")
+        });
+    }
     let encoded = match args.get(2) {
         Some(t) => t.text(),
         None => {

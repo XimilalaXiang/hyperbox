@@ -860,3 +860,66 @@ async fn ctag_calendar_window_move_reads_without_a_new_listing() {
     assert_eq!(run.titles(), titles(&[("a", "A"), ("later", "Later2")]));
     run.stop().await;
 }
+
+/// A cPanel-like CalDAV server does not advertise `DAV:sync-collection` in `supported-report-set`
+/// and returns a 200 non-WebDAV body if `sync-collection` is sent anyway. After listing calendars,
+/// the sync engine skips `sync-collection` and falls back to `PROPFIND` + `calendar-multiget`.
+#[tokio::test]
+async fn cpanel_calendar_without_sync_collection_report_syncs_and_removes_deletions() {
+    let f = CalDavFixture::fastmail().await;
+    let now = now_ms();
+    let far = calendar_window(now).unwrap().end_ms + 30 * DAY_MS;
+    f.personal(|c| {
+        c.sync_collection = false;
+        c.ctag = false;
+        c.supported_reports = Some(vec![
+            ("d", "expand-property"),
+            ("d", "principal-property-search"),
+            ("c", "calendar-multiget"),
+            ("c", "free-busy-query"),
+            ("c", "calendar-query"),
+        ]);
+        c.sync_response = Some((
+            200,
+            "<html><body>Unsupported REPORT</body></html>".into(),
+            "text/html",
+        ));
+    });
+    f.put("a", "A", now + DAY_MS);
+    f.put("far", "Far", far);
+    let mut run = Run::start(&f).await;
+    run.refreshed().await;
+    assert_eq!(asked(&f, "sync-collection").await, 0);
+    assert_eq!(run.titles(), titles(&[("a", "A"), ("far", "Far")]));
+
+    f.delete("far");
+    f.put("a", "A2", now + DAY_MS);
+    run.refresh().await;
+    assert_eq!(asked(&f, "sync-collection").await, 0);
+    assert_eq!(run.titles(), titles(&[("a", "A2")]));
+    run.stop().await;
+}
+
+/// Even when `supported-report-set` is absent, a server that answers the initial empty-token
+/// `sync-collection` with a 200 non-WebDAV body falls back cleanly to `PROPFIND` + `multiget`.
+#[tokio::test]
+async fn non_webdav_sync_collection_answer_without_supported_report_set_falls_back() {
+    let f = CalDavFixture::fastmail().await;
+    let now = now_ms();
+    f.personal(|c| {
+        c.sync_collection = false;
+        c.ctag = false;
+        c.sync_response = Some((200, "not webdav xml".into(), "text/plain"));
+    });
+    f.put("a", "A", now + DAY_MS);
+    f.put("b", "B", now + DAY_MS);
+    let mut run = Run::start(&f).await;
+    run.refreshed().await;
+    assert!(asked(&f, "sync-collection").await >= 1);
+    assert_eq!(run.titles(), titles(&[("a", "A"), ("b", "B")]));
+
+    f.delete("b");
+    run.refresh().await;
+    assert_eq!(run.titles(), titles(&[("a", "A")]));
+    run.stop().await;
+}

@@ -10,6 +10,8 @@ pub enum AiBackend {
     ClaudeCode,
     /// OpenAI's Codex CLI (`codex`).
     Codex,
+    /// OpenCode (`opencode`) over ACP.
+    OpenCode,
 }
 
 /// One model the person can pick in Settings › AI.
@@ -22,13 +24,14 @@ pub struct ModelChoice {
 }
 
 impl AiBackend {
-    pub const ALL: [AiBackend; 2] = [AiBackend::ClaudeCode, AiBackend::Codex];
+    pub const ALL: [AiBackend; 3] = [AiBackend::ClaudeCode, AiBackend::Codex, AiBackend::OpenCode];
 
     /// The stable id for settings and logs.
     pub fn id(self) -> &'static str {
         match self {
             AiBackend::ClaudeCode => "claude",
             AiBackend::Codex => "codex",
+            AiBackend::OpenCode => "opencode",
         }
     }
 
@@ -43,6 +46,7 @@ impl AiBackend {
         match self {
             AiBackend::ClaudeCode => "Claude Code",
             AiBackend::Codex => "Codex",
+            AiBackend::OpenCode => "OpenCode",
         }
     }
 
@@ -51,6 +55,7 @@ impl AiBackend {
         match self {
             AiBackend::ClaudeCode => "claude",
             AiBackend::Codex => "codex",
+            AiBackend::OpenCode => "opencode",
         }
     }
 
@@ -58,7 +63,9 @@ impl AiBackend {
     ///
     /// Claude takes aliases, which follow the newest model of each family and work with a
     /// subscription, Bedrock and Vertex alike. Codex's list changes with each release and
-    /// each account; these are the current ones, and the default is always safe.
+    /// each account; these are the current ones, and the default is always safe. OpenCode
+    /// reports its configured models dynamically over ACP, falling back to Default before the
+    /// first probe.
     pub fn models(self) -> &'static [ModelChoice] {
         match self {
             AiBackend::ClaudeCode => &[
@@ -101,6 +108,10 @@ impl AiBackend {
                     name: "GPT-5.4 Mini",
                 },
             ],
+            AiBackend::OpenCode => &[ModelChoice {
+                id: None,
+                name: "Default",
+            }],
         }
     }
 }

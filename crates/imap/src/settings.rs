@@ -122,7 +122,7 @@ impl ImapSettings {
 /// How the source signs in, to IMAP and to SMTP.
 #[derive(Clone)]
 pub enum Credentials {
-    /// `AUTHENTICATE PLAIN` (or `LOGIN`) with the settings' user and this password.
+    /// `AUTHENTICATE PLAIN` (then LOGIN, when refused or missing) with the settings' user and this password.
     Password(Arc<dyn PasswordSource>),
     /// SASL with the settings' user and a fresh access token.
     OAuth(Arc<dyn TokenSource>, Sasl),

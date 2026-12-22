@@ -48,7 +48,13 @@ pub struct Collection {
     pub components: Option<Vec<&'static str>>,
     /// `None`: the server does not send `current-user-privilege-set`.
     pub privileges: Option<Vec<&'static str>>,
+    /// `None`: the server does not send `DAV:supported-report-set`. Each pair is `(prefix, name)`
+    /// such as `("d", "sync-collection")` or `("c", "calendar-query")`.
+    pub supported_reports: Option<Vec<(&'static str, &'static str)>>,
     pub sync_collection: bool,
+    /// Custom `(status, body, content_type)` answer for `REPORT sync-collection`, modeling
+    /// servers that return non-WebDAV XML or missing sync tokens for an unsupported REPORT.
+    pub sync_response: Option<(u16, String, &'static str)>,
     pub ctag: bool,
     /// By file name (`e1.ics`).
     pub objects: BTreeMap<String, FakeObject>,
@@ -956,6 +962,15 @@ fn collection_response(href: &str, c: &Collection) -> String {
         }
         None => missing.push("d:current-user-privilege-set"),
     }
+    if let Some(reports) = &c.supported_reports {
+        found.push_str("<d:supported-report-set>");
+        for (ns, name) in reports {
+            found.push_str(&format!(
+                "<d:supported-report><d:report><{ns}:{name}/></d:report></d:supported-report>"
+            ));
+        }
+        found.push_str("</d:supported-report-set>");
+    }
     if c.sync_collection {
         found.push_str(&format!("<d:sync-token>{}</d:sync-token>", c.token()));
     } else {
@@ -1182,6 +1197,9 @@ fn answer_report(collection: &Collection, path: &str, request: &Report) -> Respo
 }
 
 fn sync_collection(c: &Collection, path: &str, sent: &str) -> ResponseTemplate {
+    if let Some((status, body, content_type)) = &c.sync_response {
+        return ResponseTemplate::new(*status).set_body_raw(body.clone(), content_type);
+    }
     if !c.sync_collection || c.quirks.no_sync_report {
         return ResponseTemplate::new(501);
     }

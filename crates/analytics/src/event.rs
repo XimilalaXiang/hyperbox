@@ -112,7 +112,7 @@ names!(
 
 names!(
     /// The AI backend that ran an `ai_ask`.
-    Backend { Claude = "claude", Codex = "codex" }
+    Backend { Claude = "claude", Codex = "codex", OpenCode = "opencode" }
 );
 
 /// What a feature names besides itself: the Settings page, the calendar view, the AI backend.
@@ -245,7 +245,7 @@ names!(
 );
 names!(
     /// The kind of an MCP agent (`hyperbox_mcp::Kind`).
-    AgentKind { Claude = "claude", Codex = "codex", Other = "other" }
+    AgentKind { Claude = "claude", Codex = "codex", OpenCode = "opencode", Other = "other" }
 );
 names!(
     /// How an agent's tool call ended (`hyperbox_mcp::CallOutcome`).

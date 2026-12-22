@@ -26,6 +26,7 @@ use tokio::sync::{Notify, mpsc};
 use tokio::time::{Instant, sleep_until, timeout};
 
 use crate::backend::AiBackend;
+use crate::command::Program;
 use crate::env::Env;
 use crate::error::{AiError, FailKind, classify_text};
 use crate::run::{
@@ -66,8 +67,9 @@ pub(crate) async fn status(
     probe_args: &[OsString],
     extra_vars: Vec<(OsString, OsString)>,
 ) -> BackendStatus {
-    let Some(program) = env.find(backend) else {
-        return BackendStatus::not_installed(backend);
+    let program = match env.program(backend) {
+        Ok(program) => program,
+        Err(missing) => return BackendStatus::not_installed(backend, missing),
     };
     let mut vars = env.vars_for(&program);
     vars.extend(extra_vars);
@@ -93,12 +95,14 @@ pub(crate) async fn status(
     match probe {
         Ok(probe) => {
             let version = version_from_cli.or(probe.version);
-            BackendStatus::installed(backend, program, version, SignIn::Unknown)
+            BackendStatus::installed(backend, program.path, version, SignIn::Unknown)
         }
         Err(AiError::NotSignedIn) => {
-            BackendStatus::installed(backend, program, version_from_cli, SignIn::No)
+            BackendStatus::installed(backend, program.path, version_from_cli, SignIn::No)
         }
-        Err(_) => BackendStatus::installed(backend, program, version_from_cli, SignIn::Unknown),
+        Err(_) => {
+            BackendStatus::installed(backend, program.path, version_from_cli, SignIn::Unknown)
+        }
     }
 }
 
@@ -114,7 +118,7 @@ pub(crate) async fn models(
     probe_args: &[OsString],
     extra_vars: Vec<(OsString, OsString)>,
 ) -> Vec<ModelOption> {
-    let Some(program) = env.find(backend) else {
+    let Ok(program) = env.program(backend) else {
         return Vec::new();
     };
     let mut vars = env.vars_for(&program);
@@ -133,7 +137,7 @@ pub(crate) async fn models(
 /// closes it before returning.
 pub(crate) async fn probe(
     backend: AiBackend,
-    program: &Path,
+    program: &Program,
     args: &[OsString],
     cwd: &Path,
     vars: &[(OsString, OsString)],
@@ -141,7 +145,7 @@ pub(crate) async fn probe(
 ) -> Result<AcpProbe, AiError> {
     let launch = Launch {
         backend,
-        program: program.to_path_buf(),
+        program: program.clone(),
         args: args.to_vec(),
         stdin: Vec::new(),
         cwd: cwd.to_path_buf(),

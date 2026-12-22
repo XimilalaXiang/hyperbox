@@ -15,10 +15,11 @@ Item {
     function make(qml) {
         return Qt.createQmlObject("import Hyperbox.Ui; " + qml, root)
     }
-    // The fill colors of the brand mark in a button: the Icon's Shapes, one ShapePath each.
+    // The fill colors of the brand mark in a button: the Icon's Shapes (under its Loader), one
+    // ShapePath each.
     function markFills(button) {
-        const icon = button.contentItem.children[0].children[0]
-        return icon.children.filter(c => c.data.length > 0 && c.data[0].fillColor !== undefined)
+        const icon = button.contentItem.children[0].children[0].item
+        return icon.children[0].item.children.filter(c => c.data.length > 0 && c.data[0].fillColor !== undefined)
             .map(c => String(c.data[0].fillColor))
     }
 

@@ -31,7 +31,7 @@ Item {
     implicitHeight: Math.round(size * 182 / 160)
     Accessible.ignored: true
 
-    readonly property bool running: visible && (Window.window?.visible ?? false)
+    readonly property bool running: visible && WindowExposure.exposed
     readonly property bool still: Theme.motionScale === 0
     // One unit of the view in pixels, and where the view's (0, 0) sits.
     readonly property real u: Math.min(width / 160, height / 182)

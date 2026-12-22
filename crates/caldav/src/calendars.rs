@@ -8,7 +8,8 @@ use crate::dav::{self, Ask, Depth};
 use crate::xml::{Element, Ns};
 
 const PROPS: &str = "<d:resourcetype/><d:displayname/><a:calendar-color/>\
-<c:supported-calendar-component-set/><d:current-user-privilege-set/><d:sync-token/><cs:getctag/>";
+<c:supported-calendar-component-set/><d:current-user-privilege-set/>\
+<d:supported-report-set/><d:sync-token/><cs:getctag/>";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Calendar {
@@ -41,12 +42,18 @@ impl CalDav {
             .await?;
         let multistatus = dav::multistatus(&answer)?;
         Ok(dav::responses(&multistatus)
-            .filter_map(|r| calendar(&self.home, r))
+            .filter_map(|r| {
+                let (cal, advertised_sync) = calendar_with_reports(&self.home, r)?;
+                if let Some(supported) = advertised_sync {
+                    self.record_sync_collection_support(&cal.href, supported);
+                }
+                Some(cal)
+            })
             .collect())
     }
 }
 
-fn calendar(home: &Url, response: &Element) -> Option<Calendar> {
+fn calendar_with_reports(home: &Url, response: &Element) -> Option<(Calendar, Option<bool>)> {
     let url = dav::same_origin(home, dav::href(response)?).ok()?;
     dav::prop(response, Ns::Dav, "resourcetype")?.child(Ns::CalDav, "calendar")?;
     // RFC 4791 5.2.3: without the property, the collection takes every component.
@@ -72,18 +79,33 @@ fn calendar(home: &Url, response: &Element) -> Option<Calendar> {
                 .any(|name| p.child(Ns::Dav, name).is_some())
         })
     });
-    Some(Calendar {
+    let has_sync_token =
+        dav::prop(response, Ns::Dav, "sync-token").is_some_and(|t| !t.text().is_empty());
+    let advertised_sync = supports_sync_collection(response);
+    let cal = Calendar {
         href: url.path().to_owned(),
         name,
         color: dav::prop(response, Ns::Apple, "calendar-color").and_then(|c| color(c.text())),
         writable,
         sync: SyncSupport {
-            collection: dav::prop(response, Ns::Dav, "sync-token")
-                .is_some_and(|t| !t.text().is_empty()),
+            collection: advertised_sync.unwrap_or(has_sync_token),
             ctag: dav::prop(response, Ns::CalendarServer, "getctag")
                 .is_some_and(|t| !t.text().is_empty()),
         },
-    })
+    };
+    Some((cal, advertised_sync))
+}
+
+/// Whether a non-empty `DAV:supported-report-set` advertises `DAV:sync-collection` (RFC 3253
+/// 3.1.5, RFC 6578 3.1). `None` when the property is absent or empty.
+fn supports_sync_collection(response: &Element) -> Option<bool> {
+    let set = dav::prop(response, Ns::Dav, "supported-report-set")?;
+    let mut reports = set.children(Ns::Dav, "supported-report").peekable();
+    reports.peek()?;
+    Some(reports.any(|sr| {
+        sr.child(Ns::Dav, "report")
+            .is_some_and(|r| r.child(Ns::Dav, "sync-collection").is_some())
+    }))
 }
 
 /// `#rrggbb` from `#rrggbb` or `#rrggbbaa`.
@@ -122,13 +144,13 @@ mod tests {
         let home = Url::parse("https://dav.example.com/cal/").unwrap();
         let whole = parse(LISTING.as_bytes()).unwrap();
         let found: Vec<_> = dav::responses(&whole)
-            .filter_map(|r| calendar(&home, r))
+            .filter_map(|r| calendar_with_reports(&home, r).map(|(c, _)| c))
             .collect();
         assert_eq!(found.len(), 1);
         for body in broken(LISTING, 20_000) {
             if let Ok(root) = parse(&body) {
                 let _: Vec<_> = dav::responses(&root)
-                    .filter_map(|r| calendar(&home, r))
+                    .filter_map(|r| calendar_with_reports(&home, r).map(|(c, _)| c))
                     .collect();
             }
         }
@@ -168,7 +190,7 @@ mod tests {
         let root = parse(body).ok()?;
         Some(
             dav::responses(&root)
-                .filter_map(|r| calendar(&home, r))
+                .filter_map(|r| calendar_with_reports(&home, r).map(|(c, _)| c))
                 .collect(),
         )
     }
@@ -210,5 +232,47 @@ mod tests {
         assert_eq!(color("#gg2968"), None);
         // Eight bytes whose sixth is inside a two-byte char.
         assert_eq!(color("#abcdeéx"), None);
+    }
+
+    #[test]
+    fn supported_report_set_decides_sync_collection_support() {
+        // cPanel-style supported-report-set without DAV:sync-collection.
+        let cpanel = r#"<D:multistatus xmlns:C="urn:ietf:params:xml:ns:caldav" xmlns:D="DAV:">
+<D:response><D:href>/cal/calendar/</D:href><D:propstat><D:prop>
+<D:resourcetype><D:collection/><C:calendar/></D:resourcetype>
+<D:sync-token>stale-token</D:sync-token>
+<D:supported-report-set>
+  <D:supported-report><D:report><D:expand-property/></D:report></D:supported-report>
+  <D:supported-report><D:report><C:calendar-multiget/></D:report></D:supported-report>
+  <D:supported-report><D:report><C:calendar-query/></D:report></D:supported-report>
+</D:supported-report-set>
+</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>"#;
+        let found = list(cpanel.as_bytes()).unwrap();
+        assert_eq!(found.len(), 1);
+        assert!(!found[0].sync.collection);
+
+        // Advertises DAV:sync-collection even without a PROPFIND sync-token.
+        let with_sync = r#"<D:multistatus xmlns:C="urn:ietf:params:xml:ns:caldav" xmlns:D="DAV:">
+<D:response><D:href>/cal/calendar/</D:href><D:propstat><D:prop>
+<D:resourcetype><D:collection/><C:calendar/></D:resourcetype>
+<D:supported-report-set>
+  <D:supported-report><D:report><D:sync-collection/></D:report></D:supported-report>
+  <D:supported-report><D:report><C:calendar-multiget/></D:report></D:supported-report>
+</D:supported-report-set>
+</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>"#;
+        let found = list(with_sync.as_bytes()).unwrap();
+        assert_eq!(found.len(), 1);
+        assert!(found[0].sync.collection);
+
+        // An empty supported-report-set falls back to sync-token.
+        let empty_set = r#"<D:multistatus xmlns:C="urn:ietf:params:xml:ns:caldav" xmlns:D="DAV:">
+<D:response><D:href>/cal/calendar/</D:href><D:propstat><D:prop>
+<D:resourcetype><D:collection/><C:calendar/></D:resourcetype>
+<D:sync-token>t1</D:sync-token>
+<D:supported-report-set/>
+</D:prop><D:status>HTTP/1.1 200 OK</D:status></D:propstat></D:response></D:multistatus>"#;
+        let found = list(empty_set.as_bytes()).unwrap();
+        assert_eq!(found.len(), 1);
+        assert!(found[0].sync.collection);
     }
 }

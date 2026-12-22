@@ -33,6 +33,7 @@ Item {
         anchors.centerIn: parent
         active: root.visible && root.moving
         sourceComponent: Shape {
+            id: ring
             width: root.size
             height: root.size
             preferredRendererType: Shape.CurveRenderer
@@ -51,8 +52,9 @@ Item {
                 capStyle: ShapePath.RoundCap
                 PathSvg { path: "M21 12a9 9 0 0 0-9-9" }
             }
-            RotationAnimator on rotation {
-                running: root.visible && root.moving
+            RotationAnimator {
+                target: ring
+                running: root.visible && root.moving && root.WindowExposure.exposed
                 from: 0
                 to: 360
                 duration: Theme.duration.spin

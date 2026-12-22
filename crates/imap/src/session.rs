@@ -377,52 +377,79 @@ impl Session {
         match secret {
             Secret::Token(token, sasl) => {
                 let (mechanism, response) = sasl.initial_response(user, server, &token);
-                self.authenticate(mechanism, &response, sasl.abort()).await
-            }
-            Secret::Password(password) if self.has("AUTH=PLAIN") => {
-                self.authenticate("PLAIN", &plain(user, &password), "")
+                self.authenticate(mechanism, &[&response], sasl.abort())
                     .await
             }
-            Secret::Password(_) if self.has("LOGINDISABLED") => Err(Error::Rejected(
+            Secret::Password(password) if self.has("AUTH=PLAIN") && !self.limits.login_only() => {
+                let plain = plain(user, &password);
+                let refused = match self.authenticate("PLAIN", &[&plain], "").await {
+                    Err(e @ (Error::Auth(_) | Error::Rejected(_))) if self.takes_login() => e,
+                    result => return result,
+                };
+                // A server can offer PLAIN, refuse a correct password there and take it with
+                // LOGIN. When LOGIN fails too (or the server hung up), the refusal stands.
+                match self.login(user, &password).await {
+                    Ok(()) => {
+                        log::info!("IMAP: the server refused PLAIN and took LOGIN");
+                        self.limits.set_login_only();
+                        Ok(())
+                    }
+                    Err(Error::Auth(login)) => Err(Error::Auth(match refused {
+                        Error::Auth(plain) | Error::Rejected(plain) => format!("{plain}; {login}"),
+                        _ => login,
+                    })),
+                    Err(_) => Err(refused),
+                }
+            }
+            Secret::Password(_) if !self.takes_login() => Err(Error::Rejected(
                 "the server allows no password sign-in on this connection".into(),
             )),
-            Secret::Password(password) => {
-                let mut login = Command::new("LOGIN").string(user).string(&password);
-                login.sign_in = true;
-                self.run(login, |_| false).await.map(drop)
-            }
+            Secret::Password(password) => self.login(user, &password).await,
         }
     }
 
-    /// SASL with one initial response. A server that answers a failure with a challenge (as
-    /// XOAUTH2 and OAUTHBEARER do) gets `abort`, then says NO; an OAUTHBEARER challenge's
-    /// status is in the error.
+    fn takes_login(&self) -> bool {
+        self.has("AUTH=LOGIN") || !self.has("LOGINDISABLED")
+    }
+
+    /// SASL LOGIN when the server offers it, else the LOGIN command: Dovecot handles that
+    /// command as PLAIN, so it cannot help after a refused PLAIN. Only one of them, because
+    /// each refused try can count toward a lock of the account.
+    async fn login(&mut self, user: &str, password: &str) -> Result<()> {
+        if self.has("AUTH=LOGIN") {
+            return self.authenticate("LOGIN", &[user, password], "").await;
+        }
+        let mut login = Command::new("LOGIN").string(user).string(password);
+        login.sign_in = true;
+        self.run(login, |_| false).await.map(drop)
+    }
+
+    /// SASL with the client's responses in order. A single one goes with the command when the
+    /// server takes an initial response; LOGIN has two, one for each challenge. A server that
+    /// answers a failure with a challenge (as XOAUTH2 and OAUTHBEARER do) gets `abort`, then
+    /// says NO; an OAUTHBEARER challenge's status is in the error.
     async fn authenticate(
         &mut self,
         mechanism: &'static str,
-        response: &str,
+        responses: &[&str],
         abort: &str,
     ) -> Result<()> {
         let tag = self.tag();
         self.conn.set_budget(Budget::Small as usize);
         let pass = self.limits.admit(self.lane).await;
-        let encoded = BASE64.encode(response);
-        let mut pending = Some(encoded.clone());
         let mut failure = None;
-        if self.has("SASL-IR") {
-            self.write(format!("{tag} AUTHENTICATE {mechanism} {encoded}\r\n"))
-                .await?;
-            pending = None;
-        } else {
-            self.write(format!("{tag} AUTHENTICATE {mechanism}\r\n"))
-                .await?;
-        }
+        let (initial, mut pending) = match responses {
+            [only] if self.has("SASL-IR") => (format!(" {}", BASE64.encode(only)), [].iter()),
+            _ => (String::new(), responses.iter()),
+        };
+        self.write(format!("{tag} AUTHENTICATE {mechanism}{initial}\r\n"))
+            .await?;
         loop {
             let line = self.read().await?;
             match Response::parse(&line) {
                 Ok((_, Response::Continue(Outcome { information, .. }))) => {
-                    let reply = match pending.take() {
-                        Some(initial) => initial,
+                    let reply = match pending.next() {
+                        Some(response) => BASE64.encode(response),
                         None => {
                             failure = information.as_deref().and_then(bearer_failure);
                             abort.to_owned()

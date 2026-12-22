@@ -52,7 +52,7 @@ ColumnLayout {
 
             // Loops are never scaled; they stop at motion scale 0.
             SequentialAnimation {
-                running: root.shown && Theme.motionScale > 0 && root.visible
+                running: root.shown && Theme.motionScale > 0 && root.visible && root.WindowExposure.exposed
                 // A stopped animator writes its last value over the binding's: take the rest again.
                 onRunningChanged: if (!running) bar.opacity = Qt.binding(() => bar.rest)
                 PauseAnimation { duration: bar.index * Theme.timing.staggerSkeleton }

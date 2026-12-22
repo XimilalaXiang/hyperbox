@@ -58,8 +58,9 @@ Item {
         out = out ?? []
         if (!item || item.visible === false) return out
         if (match(item)) out.push(item)
-        // `data`, not `children`: a tooltip is a popup, not a child item.
+        // `data`, not `children`: a tooltip is a popup, not a child item. A Button's is its Loader's `item`.
         for (const c of item.data ?? []) all(c, match, out)
+        if (item.sourceComponent && item.item?.delay !== undefined) all(item.item, match, out)
         return out
     }
     function labelWith(text) { return all(test.card, c => c.text === text && c.elide !== undefined)[0] }

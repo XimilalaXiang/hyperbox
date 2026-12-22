@@ -34,6 +34,16 @@ Item {
     function openWindow() {
         test.window = appWindow.createObject(test)
     }
+    // A close to the background: it saves the placement, then hides the window (Main.onClosing).
+    function hideWindow() {
+        test.window.savePlacement()
+        test.window.hide()
+    }
+    // A notification click or a launch with the window in the tray, as instance.cpp does it.
+    function activateWindow() {
+        test.window.openWindow()
+        test.window.visible = true
+    }
     StepDriver {
         id: driver
         windows: test.window ? [test.window] : []
@@ -90,17 +100,35 @@ Item {
             { what: "the window restores maximized", until: () => test.ready(),
               then: () => {
                   check(test.window.visibility === Window.Maximized, "restore a maximized window")
-                  test.window.hide()
+                  test.hideWindow()
               } },
-            // A notification click on a window in the tray, as instance.cpp does it.
-            { what: "a hidden window comes back", until: () => !test.window.visible,
+            { what: "a hidden maximized window comes back", until: () => !test.window.visible, then: () => test.activateWindow() },
+            { what: "the window opens maximized", until: () => test.window.visible,
               then: () => {
-                  test.window.openWindow()
-                  test.window.visible = true
+                  check(test.window.visibility === Window.Maximized,
+                        "open a hidden maximized window maximized, got " + test.window.visibility)
+                  test.hideWindow()
               } },
+            { what: "the tray opens the hidden maximized window", until: () => !test.window.visible, then: () => test.window.bringToFront() },
+            { what: "the window opens maximized from the tray", until: () => test.window.visible,
+              then: () => {
+                  check(test.window.visibility === Window.Maximized,
+                        "the tray opens a hidden maximized window maximized, got " + test.window.visibility)
+                  test.window.showMinimized()
+              } },
+            { what: "a minimized window comes back", until: () => test.window.visibility === Window.Minimized, then: () => test.activateWindow() },
+            { what: "the minimized window opens maximized", until: () => test.window.visibility !== Window.Minimized,
+              then: () => {
+                  check(test.window.visibility === Window.Maximized,
+                        "open a minimized maximized window maximized, got " + test.window.visibility)
+                  test.window.showNormal()
+              } },
+            { what: "the window is in the normal state", until: () => test.window.visibility === Window.Windowed,
+              then: () => test.hideWindow() },
+            { what: "a hidden normal window comes back", until: () => !test.window.visible, then: () => test.activateWindow() },
             { what: "the window opens in the normal state", until: () => test.window.visible,
               then: () => check(test.window.visibility === Window.Windowed,
-                                "open a hidden maximized window in the normal state, got " + test.window.visibility) },
+                                "open a hidden normal window in the normal state, got " + test.window.visibility) },
         ]
     }
 }

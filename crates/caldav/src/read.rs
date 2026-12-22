@@ -289,9 +289,13 @@ impl CalDav {
         now: i64,
     ) -> Result<()> {
         if changed.is_none() {
-            state.token = match self.sync_collection(collection, "", false).await? {
-                Some(listing) => Some(sync_token(&listing.cursor.0)?),
-                None => None,
+            state.token = if self.knows_no_sync_collection(collection) {
+                None
+            } else {
+                match self.sync_collection(collection, "", false).await? {
+                    Some(listing) => Some(sync_token(&listing.cursor.0)?),
+                    None => None,
+                }
             };
         }
         // The ctag comes before the listing: a change during the listing gives a new ctag, so

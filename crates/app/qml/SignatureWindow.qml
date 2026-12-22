@@ -151,6 +151,7 @@ T.Popup {
         id: editor
         backend: win.ai?.backend ?? ""
         aiModel: win.ai?.model ?? ""
+        commands: win.ai?.commands ?? ""
         onSaved: win.leave()
         onSaveFailed: message => {
             toast.message = message

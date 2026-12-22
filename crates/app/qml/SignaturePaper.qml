@@ -125,7 +125,7 @@ Rectangle {
             Behavior on opacity { NumberAnimation { duration: Theme.duration.exit * Theme.motionScale; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easing.standard } }
             readonly property color bar: root.pal.surfaceSelected
             readonly property color strong: root.pal.surfacePressed
-            readonly property bool moving: visible && root.visible && Theme.motionScale > 0
+            readonly property bool moving: visible && root.visible && Theme.motionScale > 0 && root.WindowExposure.exposed
 
             component Bar: Rectangle {
                 id: bar

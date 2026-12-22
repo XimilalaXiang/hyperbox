@@ -2,10 +2,11 @@ import QtQuick
 import QtQuick.Layouts
 import Hyperbox.Ui
 
-// Settings › AI (Hyperbox Screens, page Signatures, section Settings: off, on, looking, missing;
+// Settings › AI (Hyperbox Screens, board Signatures, sections Settings and "Settings › AI: Advanced";
 // board SettingsAgents: AgentsOff, AgentsEmpty, AgentsList, AgentsListHover, AgentsPaused).
-// AI in Hyperbox (docs/adr/0024): "Use AI in Hyperbox", then the backend and its model; no backend on
-// this computer: how to install one. Then "Allow agents to connect", then the agents. Off with no agent:
+// AI in Hyperbox (docs/adr/0024): "Use AI in Hyperbox", then the backend, its model and, under
+// "Advanced", the command that starts it; no backend on this computer: how
+// to install one. Then "Allow agents to connect", then the agents. Off with no agent:
 // what to know before turning it on. On with no agent: "No agents yet" and Connect an agent.
 // Agents: one row each (its summary and whether it is connected) and "Connect an agent". Off
 // with agents: the rows are paused.
@@ -14,7 +15,7 @@ import Hyperbox.Ui
 SettingsPage {
     id: root
 
-    // The choices: { enabled, backend, model } (QtCore Settings in Main.qml). An empty `backend` is the
+    // The choices: { enabled, backend, model, commands } (QtCore Settings in Main.qml). An empty `backend` is the
     // first backend that is ready; an empty `model` is the backend's own default.
     required property QtObject prefs
     // AiBackends.backendsJson parsed, AiBackends.looking and AiBackends.looked.
@@ -32,7 +33,59 @@ SettingsPage {
             ?? backends.find(t => t.state === "signedOut" || t.state === "unknown")
             ?? backends[0] ?? null
     }
-    readonly property bool noBackend: looked && backends.length > 0 && backends.every(t => t.state === "missing")
+    readonly property bool noBackend: looked && backends.length > 0 && backends.every(t => t.state === "missing" && t.problem === "")
+    readonly property string backendId: backend?.id ?? ""
+
+    // The person's own command for the backend on show, as saved and as typed. It is saved when the
+    // person leaves the field, never while they type: a half-typed command can be another program.
+    readonly property string command: commandsOf(prefs.commands)[backendId] ?? ""
+    property string commandDraft: command
+    readonly property bool commandTyped: commandDraft.trim() !== command
+    // The look used this command.
+    readonly property bool commandChecked: looked && backend?.command === command
+    readonly property bool commandFails: commandChecked && command !== ""
+        && (backend.state === "missing" || backend.version === "")
+    property bool advancedOpen: false
+    // Something to correct or to set: it opens on its own.
+    readonly property bool needsCommand: commandFails
+        || (commandChecked && prefs.backend === backendId && backend?.state === "missing")
+    onNeedsCommandChanged: if (needsCommand) advancedOpen = true
+    onBackendIdChanged: commandDraft = command
+    onCommandChanged: commandDraft = command
+
+    function commandsOf(json) {
+        try { return JSON.parse(json || "{}") } catch (e) { return ({}) }
+    }
+    function saveCommand() {
+        if (!commandTyped || backendId === "") return
+        const all = commandsOf(prefs.commands)
+        const typed = commandDraft.trim()
+        if (typed !== "") all[backendId] = typed
+        else delete all[backendId]
+        // The backend with the command is the person's choice: the next look must not pick another.
+        prefs.backend = backendId
+        prefs.commands = Object.keys(all).length > 0 ? JSON.stringify(all) : ""
+        commandDraft = command
+        if (visible && prefs.enabled) lookRequested()
+    }
+    // The line under the command: { tone: "" | ok | warning | danger, text }.
+    readonly property var commandStatus: {
+        const name = backend?.name ?? ""
+        if (commandTyped) return { tone: "", text: qsTr("Hyperbox checks this command when you leave the field.") }
+        if (!commandChecked) return { tone: "", text: qsTr("Checking…") }
+        if (backend.problem === "unreadable")
+            return { tone: "danger", text: qsTr("Hyperbox could not read this command. Check its quotes.") }
+        if (backend.problem === "noProgram")
+            return { tone: "danger", text: qsTr("There is no program %1. Correct the command, or clear the field.").arg(backend.program) }
+        if (backend.state === "missing")
+            return { tone: "warning", text: qsTr("%1 is not in the usual folders. Set its command if it is somewhere else.").arg(name) }
+        if (command === "") return { tone: "ok", text: qsTr("Found at %1").arg(backend.path) }
+        if (backend.version === "")
+            return { tone: "danger", text: qsTr("This command does not answer as %1. Correct it, or clear the field.").arg(name) }
+        const works = qsTr("%1 %2 works with this command.").arg(name).arg(backend.version)
+        return { tone: "ok", text: /^[A-Za-z_][A-Za-z0-9_]*=/.test(command)
+            ? works + " " + qsTr("Hyperbox saves it as plain text in its settings file.") : works }
+    }
     readonly property alias useAiSwitch: useAiSwitch
 
     // The backends are found when the page opens and when the switch turns on, never at app start.
@@ -45,6 +98,7 @@ SettingsPage {
         }
     }
     onVisibleChanged: {
+        if (!visible) saveCommand()
         if (visible && prefs.enabled) lookRequested()
         maybeRequestModels()
     }
@@ -86,10 +140,13 @@ SettingsPage {
             : state === "missing" ? qsTr("Not found") : ""
     }
     function backendWords(backend) {
+        if (noBackend) return qsTr("Choose the tool that you use.")
+        if (commandFails)
+            return qsTr("Hyperbox cannot start %1 with your command. Correct it under Advanced.").arg(backend.name)
         if (backend?.state === "signedOut")
             return qsTr("%1 is not signed in. Sign in to it in a terminal: %2").arg(backend.name).arg(backend.signIn)
         if (backend?.state === "missing")
-            return qsTr("Hyperbox cannot find %1 on this computer. Install it, then sign in to it.").arg(backend.name)
+            return qsTr("Hyperbox cannot find %1 on this computer. Install it, or set its command under Advanced.").arg(backend.name)
         if (backend?.state === "unknown")
             return qsTr("Hyperbox could not check the sign-in of %1. It checks again when you open this page.").arg(backend.name)
         return qsTr("It uses your own sign-in. Hyperbox has no AI account of its own.")
@@ -120,7 +177,7 @@ SettingsPage {
                 objectName: "aiMissingRow"
                 visible: root.prefs.enabled && root.noBackend
                 title: qsTr("No AI tool on this computer")
-                description: qsTr("Install Claude Code or Codex and sign in to it. Hyperbox finds it on its own.")
+                description: qsTr("Install Claude Code, Codex or OpenCode and sign in to it. Hyperbox finds it on its own.")
                 leadingSize: 15
                 leading: Icon {
                     anchors.centerIn: parent
@@ -137,7 +194,7 @@ SettingsPage {
             }
             SettingRow {
                 objectName: "aiBackendRow"
-                visible: root.prefs.enabled && !root.noBackend
+                visible: root.prefs.enabled
                 title: qsTr("Tool")
                 description: root.backendWords(root.looked ? root.backend : null)
                 // The first look: what is on this computer is not known yet.
@@ -163,13 +220,14 @@ SettingsPage {
                     value: root.backend?.id ?? ""
                     onActivated: v => {
                         if (v === root.backend?.id) return
+                        root.saveCommand()
                         root.prefs.backend = v
                         root.prefs.model = ""
                     }
                 }
             }
             SettingRow {
-                visible: root.prefs.enabled && !root.noBackend && root.looked
+                visible: root.prefs.enabled && root.looked && root.backend?.state !== "missing" && !root.commandFails
                 title: qsTr("Model")
                 Select {
                     objectName: "aiModelSelect"
@@ -179,6 +237,103 @@ SettingsPage {
                     options: (root.backend?.models ?? []).map(m => ({ value: m.id, label: m.name }))
                     value: options.some(o => o.value === root.prefs.model) ? root.prefs.model : ""
                     onActivated: v => root.prefs.model = v
+                }
+            }
+            ColumnLayout {
+                visible: root.prefs.enabled && root.looked
+                Layout.fillWidth: true
+                spacing: 0
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 16
+                    Layout.rightMargin: 16
+                    implicitHeight: 1
+                    color: Theme.lineStrong
+                }
+                Button {
+                    objectName: "aiAdvancedToggle"
+                    Layout.alignment: Qt.AlignLeft
+                    Layout.leftMargin: 16 - leftPadding
+                    Layout.topMargin: 8
+                    Layout.bottomMargin: 8
+                    variant: "ghost"; size: "sm"
+                    text: qsTr("Advanced")
+                    icon.name: "chevron-right"
+                    iconRotation: 90 * advanced.progress
+                    Accessible.description: root.advancedOpen ? qsTr("Expanded") : qsTr("Collapsed")
+                    onClicked: {
+                        root.saveCommand()
+                        root.advancedOpen = !root.advancedOpen
+                    }
+                }
+                Disclosure {
+                    id: advanced
+                    Layout.fillWidth: true
+                    expanded: root.advancedOpen
+                    sourceComponent: commandRow
+                }
+            }
+        }
+    }
+
+    Component {
+        id: commandRow
+        SettingRow {
+            divider: false
+            title: qsTr("Command")
+            description: qsTr("How Hyperbox starts %1, as you type it in a terminal: variables first, then the program. Leave it empty and Hyperbox finds %1 on its own.").arg(root.backend?.name ?? "")
+            details: ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                TextField {
+                    id: commandField
+                    objectName: "aiCommandField"
+                    Layout.fillWidth: true
+                    label: qsTr("Command")
+                    hideLabel: true
+                    input.font.family: Theme.fontMono
+                    placeholderText: qsTr("NAME=value ~/bin/%1").arg(root.backendId)
+                    invalid: root.commandStatus.tone === "danger"
+                    text: root.commandDraft
+                    Component.onCompleted: input.cursorPosition = 0
+                    Connections {
+                        target: commandField.input
+                        function onTextEdited() { root.commandDraft = commandField.text }
+                        function onEditingFinished() { root.saveCommand() }
+                        // A long command shows its start when nobody edits it.
+                        function onActiveFocusChanged() { if (!commandField.input.activeFocus) commandField.input.cursorPosition = 0 }
+                    }
+                    // Typing ends the binding of `text`.
+                    Connections {
+                        target: root
+                        function onCommandDraftChanged() {
+                            if (commandField.text !== root.commandDraft) commandField.text = root.commandDraft
+                        }
+                    }
+                }
+                RowLayout {
+                    id: statusLine
+                    readonly property string tone: root.commandStatus.tone
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Icon {
+                        Layout.alignment: Qt.AlignTop
+                        Layout.topMargin: 1
+                        name: statusLine.tone === "ok" ? "check" : statusLine.tone === "" ? "info" : "alert"
+                        size: 14
+                        color: statusLine.tone === "danger" ? Theme.danger : statusLine.tone === "warning" ? Theme.warning
+                            : statusLine.tone === "ok" ? Theme.success : Theme.fgMuted
+                    }
+                    Label {
+                        objectName: "aiCommandStatus"
+                        Layout.fillWidth: true
+                        style: Theme.text.caption
+                        color: statusLine.tone === "danger" ? Theme.danger : Theme.fgMuted
+                        wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                        text: root.commandStatus.text
+                        Accessible.role: statusLine.tone === "danger" ? Accessible.AlertMessage : Accessible.StaticText
+                        Accessible.name: text
+                    }
                 }
             }
         }
@@ -214,7 +369,7 @@ SettingsPage {
             SettingRow {
                 visible: root.agents.length === 0
                 title: qsTr("No agents yet")
-                description: qsTr("Connect Claude Code, Codex or another agent that uses MCP.")
+                description: qsTr("Connect Claude Code, Codex, OpenCode or another agent that uses MCP.")
                 leading: AgentTile { anchors.fill: parent }
                 Button {
                     objectName: "connectFirstAgent"

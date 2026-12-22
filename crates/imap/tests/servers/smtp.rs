@@ -179,6 +179,34 @@ async fn send_uses_auth_login_when_plain_is_missing() {
 }
 
 #[tokio::test]
+async fn send_tries_auth_login_after_a_refused_plain() {
+    for (refusal, tried) in [
+        ("535 5.7.8 no", true),
+        ("504 5.5.4 mechanism not supported", true),
+        ("454 4.7.0 try later", false),
+    ] {
+        let (tls, smtp) = smtp(Mode::Tls).await;
+        {
+            let mut smtp = smtp.lock();
+            smtp.mechanisms = "LOGIN PLAIN".into();
+            smtp.plain_reply = Some(refusal.into());
+        }
+        let good = sender(&tls, &smtp, Mode::Tls, password(PASSWORD));
+        let result = good.send(RAW.as_bytes(), None).await;
+        assert_eq!(result.is_ok(), tried, "{refusal}: {result:?}");
+        assert_eq!(smtp.lock().delivered.len(), usize::from(tried));
+
+        let wrong = sender(&tls, &smtp, Mode::Tls, password("wrong"));
+        let result = wrong.send(RAW.as_bytes(), None).await;
+        assert_eq!(
+            matches!(result, Err(Error::Auth(_))),
+            tried,
+            "{refusal}: {result:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn send_errors_say_what_the_app_does() {
     let (tls, smtp) = smtp(Mode::Tls).await;
     let wrong = sender(&tls, &smtp, Mode::Tls, password("wrong"));

@@ -371,10 +371,11 @@ async fn message_ids_that_need_escaping_still_join_copies() {
 #[tokio::test]
 async fn bad_to_a_sign_in_is_rejected_and_not_retried() {
     let world = World::new(PLAIN).await;
-    world
-        .imap
-        .lock()
-        .fail_next("AUTHENTICATE", "BAD unknown mechanism");
+    {
+        let mut imap = world.imap.lock();
+        imap.fail_next("AUTHENTICATE", "BAD unknown mechanism");
+        imap.fail_next("LOGIN", "BAD unknown command");
+    }
     let result = world.source().folders().await;
     assert!(matches!(result, Err(Error::Rejected(_))), "{result:?}");
 

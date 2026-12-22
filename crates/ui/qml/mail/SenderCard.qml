@@ -121,7 +121,7 @@ T.Control {
                 opacity: Theme.motionScale > 0 ? 1 : 0.8
                 // hb-pulse: 1 → 0.6 over duration-pulse, alternating; static under reduced motion.
                 SequentialAnimation {
-                    running: root.loading && Theme.motionScale > 0
+                    running: metaBar.visible && Theme.motionScale > 0 && metaBar.WindowExposure.exposed
                     loops: Animation.Infinite
                     OpacityAnimator { target: metaBar; from: 1; to: 0.6; duration: Theme.duration.pulse; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easing.pulse }
                     OpacityAnimator { target: metaBar; from: 0.6; to: 1; duration: Theme.duration.pulse; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easing.pulse }

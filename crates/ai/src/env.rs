@@ -1,10 +1,12 @@
 //! Where the backends are and what their processes get: the search path, the environment and the
 //! empty working folder.
 
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use crate::backend::AiBackend;
+use crate::command::{Command, Missing, Program};
 
 /// Variables that a Claude Code or Codex session exports to the programs it starts. A backend
 /// started with them acts as a part of that session (its id, its socket, its effort), so a
@@ -35,6 +37,8 @@ pub struct Env {
     search_path: Vec<PathBuf>,
     work_root: PathBuf,
     vars: Vec<(OsString, OsString)>,
+    /// The commands that the person set.
+    commands: HashMap<AiBackend, String>,
 }
 
 impl Env {
@@ -50,6 +54,7 @@ impl Env {
             search_path: default_search_path(path.as_deref(), home.as_deref()),
             work_root: work_root.into(),
             vars,
+            commands: HashMap::new(),
         }
         .scrubbed()
     }
@@ -65,6 +70,7 @@ impl Env {
             search_path,
             work_root: work_root.into(),
             vars,
+            commands: HashMap::new(),
         }
     }
 
@@ -73,6 +79,16 @@ impl Env {
         let name = name.into();
         self.vars.retain(|(n, _)| *n != name);
         self.vars.push((name, value.into()));
+        self
+    }
+
+    /// The person's own command for `backend` (see [`Command`]); an empty one changes nothing.
+    pub fn with_command(mut self, backend: AiBackend, command: &str) -> Env {
+        if command.trim().is_empty() {
+            self.commands.remove(&backend);
+        } else {
+            self.commands.insert(backend, command.to_owned());
+        }
         self
     }
 
@@ -86,26 +102,94 @@ impl Env {
         &self.search_path
     }
 
-    /// The backend's executable, or `None` when it is not installed.
-    pub fn find(&self, backend: AiBackend) -> Option<PathBuf> {
-        find_program(backend.program(), &self.search_path)
+    /// Reads one variable from this environment (never from `std::env` directly).
+    pub(crate) fn var(&self, name: &str) -> Option<&std::ffi::OsStr> {
+        self.vars
+            .iter()
+            .rev()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_os_str())
     }
 
-    /// The environment of a backend process: this environment, with a `PATH` that starts with the
-    /// tool's own folder (an npm install is a script that needs `node` from there).
-    pub(crate) fn vars_for(&self, program: &Path) -> Vec<(OsString, OsString)> {
+    /// What starts the backend: the person's command, else its executable in the search path. A
+    /// command whose program is not there never falls back to another copy.
+    pub fn program(&self, backend: AiBackend) -> Result<Program, Missing> {
+        let text = self.commands.get(&backend).map_or("", String::as_str);
+        let command = Command::parse(text).ok_or(Missing::Unreadable)?;
+        let vars: Vec<(OsString, OsString)> = command
+            .vars
+            .into_iter()
+            .map(|(name, value)| (name.into(), self.expand_home(&value).into()))
+            .collect();
+        let path = match command.program {
+            None => find_program(backend.program(), &self.dirs_with(&vars))
+                .ok_or(Missing::NotInstalled)?,
+            Some(name) => {
+                let program = self.expand_home(&name);
+                if program.contains(std::path::is_separator) {
+                    Some(PathBuf::from(program))
+                        .filter(|path| path.is_absolute())
+                        .and_then(runnable)
+                } else {
+                    find_program(&program, &self.dirs_with(&vars))
+                }
+                .ok_or(Missing::NoProgram(name))?
+            }
+        };
+        Ok(Program {
+            path,
+            args: command.args.into_iter().map(OsString::from).collect(),
+            vars,
+        })
+    }
+
+    /// `~` and `~/…` in the person's home, as a shell does.
+    fn expand_home(&self, text: &str) -> String {
+        let home = || {
+            self.var("HOME")
+                .map(PathBuf::from)
+                .or_else(std::env::home_dir)
+        };
+        match text.strip_prefix('~') {
+            Some(rest) if rest.is_empty() || rest.starts_with(std::path::is_separator) => home()
+                .map_or_else(
+                    || text.to_owned(),
+                    |home| format!("{}{rest}", home.display()),
+                ),
+            _ => text.to_owned(),
+        }
+    }
+
+    /// The search path, after the folders of a `PATH` that the command sets.
+    fn dirs_with(&self, vars: &[(OsString, OsString)]) -> Vec<PathBuf> {
+        let mut dirs: Vec<PathBuf> = vars
+            .iter()
+            .filter(|(name, _)| name == "PATH")
+            .flat_map(|(_, path)| std::env::split_paths(path).collect::<Vec<_>>())
+            .filter(|dir| dir.is_absolute())
+            .collect();
+        dirs.extend(self.search_path.iter().cloned());
+        dirs
+    }
+
+    /// The environment of a backend process: this environment and the command's variables, with a
+    /// `PATH` that starts with the tool's own folder (an npm install is a script that needs `node`
+    /// from there).
+    pub(crate) fn vars_for(&self, program: &Program) -> Vec<(OsString, OsString)> {
         let mut dirs: Vec<PathBuf> = Vec::new();
-        if let Some(dir) = program.parent() {
+        if let Some(dir) = program.path.parent() {
             dirs.push(dir.to_path_buf());
         }
-        for dir in &self.search_path {
-            if !dirs.contains(dir) {
-                dirs.push(dir.clone());
+        for dir in self.dirs_with(&program.vars) {
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
             }
         }
         let mut vars: Vec<(OsString, OsString)> = self
             .vars
             .iter()
+            .filter(|(name, _)| !program.vars.iter().any(|(own, _)| own == name))
+            .chain(&program.vars)
             .filter(|(name, _)| name != "PATH")
             .cloned()
             .collect();
@@ -175,6 +259,7 @@ pub(crate) fn default_search_path(
         for rel in [
             ".local/bin",
             ".claude/local",
+            ".opencode/bin",
             ".npm-global/bin",
             ".npm/bin",
             ".local/share/pnpm",
@@ -229,28 +314,30 @@ fn version_key(path: &Path) -> Vec<u64> {
         .collect()
 }
 
+fn find_program(program: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
+    dirs.iter().find_map(|dir| runnable(dir.join(program)))
+}
+
+/// `path`, when it is a file that can run.
 #[cfg(unix)]
-pub(crate) fn find_program(program: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
+fn runnable(path: PathBuf) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
-    dirs.iter().map(|dir| dir.join(program)).find(|candidate| {
-        std::fs::metadata(candidate)
-            .map(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-            .unwrap_or(false)
-    })
+    let meta = std::fs::metadata(&path).ok()?;
+    (meta.is_file() && meta.permissions().mode() & 0o111 != 0).then_some(path)
 }
 
 /// A program on Windows is a file with one of the extensions in `PATHEXT` (`claude.exe`, an npm
-/// shim `codex.cmd`), not a file with an execute bit.
+/// shim `codex.cmd`), not a file with an execute bit; `path` can have it or leave it out.
 #[cfg(windows)]
-pub(crate) fn find_program(program: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
+fn runnable(path: PathBuf) -> Option<PathBuf> {
     let extensions = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
-    dirs.iter()
-        .flat_map(|dir| {
-            extensions
-                .split(';')
-                .filter(|ext| !ext.is_empty())
-                .map(move |ext| dir.join(format!("{program}{}", ext.to_ascii_lowercase())))
-        })
+    let extensions = || extensions.split(';').filter(|ext| !ext.is_empty());
+    let name = path.file_name()?.to_str()?.to_ascii_lowercase();
+    if extensions().any(|ext| name.ends_with(&ext.to_ascii_lowercase())) {
+        return path.is_file().then_some(path);
+    }
+    extensions()
+        .map(|ext| path.with_file_name(format!("{name}{}", ext.to_ascii_lowercase())))
         .find(|candidate| candidate.is_file())
 }
 
@@ -269,6 +356,7 @@ mod tests {
         assert_eq!(dirs[1], PathBuf::from("/bin"));
         assert!(dirs.contains(&PathBuf::from("/home/someone/.local/bin")));
         assert!(dirs.contains(&PathBuf::from("/home/someone/.claude/local")));
+        assert!(dirs.contains(&PathBuf::from("/home/someone/.opencode/bin")));
         assert!(dirs.contains(&PathBuf::from("/opt/homebrew/bin")));
         assert!(!dirs.iter().any(|d| d == Path::new("relative")));
         assert_eq!(
@@ -313,12 +401,101 @@ mod tests {
                 ("HOME".into(), "/home/someone".into()),
                 ("PATH".into(), "/old".into()),
             ],
+            commands: HashMap::new(),
         }
         .scrubbed();
-        let vars = env.vars_for(Path::new("/opt/tool/bin/claude"));
+        let vars = env.vars_for(&PathBuf::from("/opt/tool/bin/claude").into());
         assert!(!vars.iter().any(|(n, _)| n == "CLAUDECODE"));
         let path = vars.iter().find(|(n, _)| n == "PATH").unwrap();
         assert_eq!(path.1, OsString::from("/opt/tool/bin:/usr/bin"));
+    }
+
+    fn tool(path: &Path) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "x").unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn a_command_takes_the_place_of_the_search() {
+        let root = tempfile::tempdir().unwrap();
+        let (home, bin) = (root.path().join("home"), root.path().join("bin"));
+        tool(&bin.join("opencode"));
+        tool(&bin.join("wrap"));
+        tool(&home.join("own/opencode"));
+        let env = Env::with_search_path("/nowhere", vec![bin.clone()])
+            .set_var("HOME", home.as_os_str())
+            .set_var("KEEP", "1")
+            .set_var("OLD", "1");
+        let program = |command: &str| {
+            env.clone()
+                .with_command(AiBackend::OpenCode, command)
+                .program(AiBackend::OpenCode)
+        };
+
+        assert_eq!(program(" ").unwrap(), bin.join("opencode").into());
+        assert_eq!(
+            program("~/own/opencode").unwrap().path,
+            home.join("own/opencode")
+        );
+        let wrapped = program("wrap x -- opencode").unwrap();
+        assert_eq!(wrapped.path, bin.join("wrap"));
+        assert_eq!(wrapped.args, ["x", "--", "opencode"]);
+
+        // Variables alone: the usual program, with them.
+        let with_vars = program("OLD=2 DIR=~/d").unwrap();
+        assert_eq!(with_vars.path, bin.join("opencode"));
+        let vars = env.vars_for(&with_vars);
+        let value = |name: &str| {
+            let found: Vec<_> = vars.iter().filter(|(n, _)| n == name).collect();
+            assert_eq!(found.len(), 1, "{name}");
+            found[0].1.clone()
+        };
+        assert_eq!(value("OLD"), "2");
+        assert_eq!(value("KEEP"), "1");
+        assert_eq!(value("DIR"), home.join("d").into_os_string());
+
+        // A PATH in the command goes before the usual folders, for the search too.
+        let own_path = format!("PATH={}:$PATH opencode", home.join("own").display());
+        let own = program(&own_path).unwrap();
+        assert_eq!(own.path, home.join("own/opencode"));
+        let path = env
+            .vars_for(&own)
+            .into_iter()
+            .find(|(n, _)| n == "PATH")
+            .unwrap();
+        assert_eq!(
+            std::env::split_paths(&path.1).collect::<Vec<_>>(),
+            [home.join("own"), bin.clone()]
+        );
+        // The command of one backend is not the command of another.
+        let other = env.clone().with_command(AiBackend::Codex, "~/own/opencode");
+        assert_eq!(
+            other.program(AiBackend::OpenCode).unwrap().path,
+            bin.join("opencode")
+        );
+    }
+
+    #[test]
+    fn a_wrong_command_never_falls_back() {
+        let root = tempfile::tempdir().unwrap();
+        tool(&root.path().join("claude"));
+        std::fs::write(root.path().join("plain"), "x").unwrap();
+        let env = Env::with_search_path("/nowhere", vec![root.path().to_path_buf()]);
+        let plain = root.path().join("plain").display().to_string();
+        for name in ["/nowhere/claude", "./claude", "claude2", &plain] {
+            assert_eq!(
+                env.clone()
+                    .with_command(AiBackend::ClaudeCode, &format!("A=1 {name} -x"))
+                    .program(AiBackend::ClaudeCode),
+                Err(Missing::NoProgram(name.to_owned()))
+            );
+        }
+        assert_eq!(
+            env.with_command(AiBackend::ClaudeCode, "'claude")
+                .program(AiBackend::ClaudeCode),
+            Err(Missing::Unreadable)
+        );
     }
 
     #[test]
