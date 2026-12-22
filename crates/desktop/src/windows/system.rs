@@ -2,7 +2,7 @@
 //! apps entry and the notification setting. Windows sets a default app only from its own
 //! Settings: Hyperbox opens that page, where the person picks it.
 
-use crate::system::{Login, MailHandler, Notifications, Page, State};
+use crate::system::{Login, MailHandler, Page, State};
 
 pub fn read() -> State {
     let mail = super::install::is_mail_handler().map(|chosen| {
@@ -17,11 +17,7 @@ pub fn read() -> State {
     } else {
         Login::Off
     });
-    let notifications = Some(if crate::notifications::allowed() {
-        Notifications::On
-    } else {
-        Notifications::Off
-    });
+    let notifications = Some(crate::notifications::state());
     State {
         mail,
         login,

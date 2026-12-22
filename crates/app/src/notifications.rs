@@ -158,13 +158,10 @@ pub fn notify_once(summary: &str, body: &str) -> Result<String, String> {
             .show(None, &notice)
             .await
             .map_err(|e| format!("the notification failed: {e}"))?;
-        // macOS accepts a request it will not show: say so when the person has not allowed them.
-        if !desktop::allowed() {
-            return Err(
-                "the system does not show Hyperbox's notifications: allow them for Hyperbox in \
-                 the system's notification settings"
-                    .into(),
-            );
+        // The system may accept a request it will not show. Keep a failed permission query apart
+        // from an explicit denial.
+        if let Some(reason) = desktop::permission().test_notification_failure() {
+            return Err(reason.into());
         }
         Ok(format!("{}, id {}", notifier.kind(), id.number()))
     })

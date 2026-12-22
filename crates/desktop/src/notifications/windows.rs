@@ -20,7 +20,8 @@ use windows::UI::Notifications::{
 use windows::core::{HSTRING, IInspectable, Interface};
 
 use super::{
-    BackgroundPermission, Capabilities, Error, Notice, NoticeEvent, NoticeId, Notifier, Result,
+    BackgroundPermission, Capabilities, Error, Notice, NoticeEvent, NoticeId, Notifier, Permission,
+    Result,
 };
 use hyperbox_core::profile::APP_ID;
 
@@ -39,11 +40,24 @@ fn notifier() -> windows::core::Result<ToastNotifier> {
     ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(APP_ID))
 }
 
-/// Whether the person lets Hyperbox show notifications (Settings › System › Notifications).
-pub fn allowed() -> bool {
-    notifier()
-        .and_then(|n| n.Setting())
-        .is_ok_and(|s| s == NotificationSetting::Enabled)
+/// Turns the WinRT notification setting into Hyperbox's three answers. A failed query is unknown,
+/// not a denial.
+fn classify<E>(setting: std::result::Result<NotificationSetting, E>) -> Permission {
+    match setting {
+        Ok(s) if s == NotificationSetting::Enabled => Permission::Allowed,
+        Ok(_) => Permission::Denied,
+        Err(_) => Permission::Unknown,
+    }
+}
+
+/// What Windows reports for Hyperbox's notification permission.
+pub fn permission() -> Permission {
+    classify(notifier().and_then(|n| n.Setting()))
+}
+
+/// What Windows reports, as the state Settings shows.
+pub fn state() -> crate::system::Notifications {
+    permission().state()
 }
 
 /// The toasts of this app identity.
@@ -257,6 +271,32 @@ mod tests {
         assert!(
             xml.contains("content=\"Archive\" arguments=\"action:archive\""),
             "{xml}"
+        );
+    }
+
+    #[test]
+    fn notification_permission_keeps_enabled_disabled_and_failed_queries_apart() {
+        assert_eq!(
+            classify::<()>(Ok(NotificationSetting::Enabled)),
+            Permission::Allowed
+        );
+        assert_eq!(
+            classify::<()>(Ok(NotificationSetting::DisabledForApplication)),
+            Permission::Denied
+        );
+        assert_eq!(classify::<()>(Err(())), Permission::Unknown);
+
+        assert_eq!(
+            classify::<()>(Ok(NotificationSetting::Enabled)).state(),
+            crate::system::Notifications::On
+        );
+        assert_eq!(
+            classify::<()>(Ok(NotificationSetting::DisabledForApplication)).state(),
+            crate::system::Notifications::Off
+        );
+        assert_eq!(
+            classify::<()>(Err(())).state(),
+            crate::system::Notifications::Unknown
         );
     }
 }

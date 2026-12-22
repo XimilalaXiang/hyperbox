@@ -2,7 +2,7 @@
 
 use super::{
     APP_ID, BACKGROUND_FLAG, BackgroundPermission, Capabilities, Error, Freedesktop, Notice,
-    NoticeEvent, NoticeId, Notifier, Portal, Result,
+    NoticeEvent, NoticeId, Notifier, Permission, Portal, Result,
 };
 
 impl From<zbus::Error> for Error {
@@ -33,8 +33,8 @@ pub(crate) fn in_flatpak() -> bool {
 
 /// Whether the desktop shows this app's notifications. Linux desktops have no permission for an
 /// app: a notification service that runs shows them.
-pub fn allowed() -> bool {
-    true
+pub fn permission() -> Permission {
+    Permission::Allowed
 }
 
 pub async fn connect() -> Result<System> {

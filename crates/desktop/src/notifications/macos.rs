@@ -28,7 +28,8 @@ use objc2_user_notifications::{
 use tokio::sync::mpsc;
 
 use super::{
-    BackgroundPermission, Capabilities, Error, Notice, NoticeEvent, NoticeId, Notifier, Result,
+    BackgroundPermission, Capabilities, Error, Notice, NoticeEvent, NoticeId, Notifier, Permission,
+    Result,
 };
 
 const SERVICE: &str = "macos";
@@ -126,10 +127,15 @@ fn notice_id(identifier: &str) -> Option<NoticeId> {
 
 /// Whether macOS lets this app show notifications. The center accepts a request even when it will
 /// not show it (the person turned them off for the app), so a check of the setup asks this.
-pub fn allowed() -> bool {
+pub fn permission() -> Permission {
     use crate::system::Notifications;
-    crate::macos::system::notifications()
-        .is_some_and(|s| matches!(s.notifications, Notifications::On | Notifications::Quiet))
+    match crate::macos::system::notifications() {
+        None => Permission::Unknown,
+        Some(s) if matches!(s.notifications, Notifications::On | Notifications::Quiet) => {
+            Permission::Allowed
+        }
+        Some(_) => Permission::Denied,
+    }
 }
 
 fn identifier(id: &NoticeId) -> Retained<NSString> {
