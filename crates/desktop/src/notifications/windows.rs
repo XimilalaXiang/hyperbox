@@ -356,6 +356,26 @@ mod tests {
     }
 
     #[test]
+    fn a_com_activation_with_the_shown_notice_reaches_the_notifier() {
+        let (sender, mut events) = mpsc::unbounded_channel();
+        *ACTIVE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Active {
+            sender,
+            shown: HashSet::from([7]),
+        });
+        assert!(toast_activated("action:archive|notice:7"));
+        assert_eq!(
+            events.try_recv().unwrap(),
+            NoticeEvent::Activated {
+                id: NoticeId::new(SERVICE, 7),
+                token: None,
+                action: Some("archive".into()),
+            }
+        );
+        assert!(!toast_activated("action:archive|notice:8"));
+        *ACTIVE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    #[test]
     fn activation_arguments_identify_the_notice_and_button() {
         let (id, action) = decode_activation("notice:7").unwrap();
         assert_eq!(id, NoticeId::new(SERVICE, 7));
