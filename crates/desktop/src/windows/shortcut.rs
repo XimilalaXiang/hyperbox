@@ -8,14 +8,16 @@ use std::path::{Path, PathBuf};
 use windows::Win32::Foundation::{PROPERTYKEY, RPC_E_CHANGED_MODE};
 use windows::Win32::System::Com::StructuredStorage::{
     InitPropVariantFromCLSID, PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0,
-    PropVariantClear,
+    PropVariantClear, PropVariantToString,
 };
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
-    CoTaskMemAlloc, CoTaskMemFree, CoUninitialize, IPersistFile,
+    CoTaskMemAlloc, CoTaskMemFree, CoUninitialize, IPersistFile, STGM_READ,
 };
 use windows::Win32::System::Variant::VT_LPWSTR;
-use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
+use windows::Win32::UI::Shell::PropertiesSystem::{
+    GPS_DEFAULT, IPropertyStore, SHGetPropertyStoreFromParsingName,
+};
 use windows::Win32::UI::Shell::{
     FOLDERID_Programs, IShellLinkW, KNOWN_FOLDER_FLAG, SHGetKnownFolderPath,
 };
@@ -116,6 +118,70 @@ fn prop_variant_string(text: &str) -> Result<PROPVARIANT, String> {
     Ok(variant)
 }
 
+fn property_string(store: &IPropertyStore, key: &PROPERTYKEY) -> Result<String, String> {
+    // SAFETY: the key and value come from the shortcut's open property store.
+    let mut value =
+        unsafe { store.GetValue(key) }.map_err(|e| format!("reading a shortcut property: {e}"))?;
+    let mut text = [0u16; 256];
+    // SAFETY: `value` is initialized and `text` is a writable buffer of 256 UTF-16 units.
+    let result = unsafe { PropVariantToString(&value, &mut text) }
+        .map_err(|e| format!("reading a shortcut property: {e}"));
+    // SAFETY: `value` was returned by GetValue and is cleared once.
+    let _ = unsafe { PropVariantClear(&mut value) };
+    result?;
+    let len = text.iter().position(|&c| c == 0).unwrap_or(text.len());
+    Ok(String::from_utf16_lossy(&text[..len]))
+}
+
+fn shortcut_matches(path: &Path, exe: &Path) -> Result<bool, String> {
+    if !path.exists() {
+        return Ok(false);
+    }
+    let _com = ComApartment::enter()?;
+    let path_wide = hstring(path);
+    // SAFETY: COM is initialized; the link and property store are COM objects.
+    unsafe {
+        let link: IShellLinkW =
+            CoCreateInstance(&SHELL_LINK_CLSID, None::<&IUnknown>, CLSCTX_INPROC_SERVER)
+                .map_err(|e| format!("opening the Hyperbox shortcut: {e}"))?;
+        let file: IPersistFile = link
+            .cast()
+            .map_err(|e| format!("the shortcut file interface: {e}"))?;
+        file.Load(&path_wide, STGM_READ)
+            .map_err(|e| format!("loading the Hyperbox shortcut: {e}"))?;
+        let mut target = [0u16; 32768];
+        link.GetPath(&mut target, std::ptr::null_mut(), 0)
+            .map_err(|e| format!("reading the shortcut target: {e}"))?;
+        let len = target.iter().position(|&c| c == 0).unwrap_or(0);
+        let target = String::from_utf16_lossy(&target[..len]);
+        if !target.eq_ignore_ascii_case(exe.to_string_lossy().as_ref()) {
+            return Ok(false);
+        }
+        let store: IPropertyStore = SHGetPropertyStoreFromParsingName(
+            &path_wide,
+            None::<&windows::Win32::System::Com::IBindCtx>,
+            GPS_DEFAULT,
+        )
+        .map_err(|e| format!("opening the Hyperbox shortcut properties: {e}"))?;
+        if property_string(&store, &PKEY_APP_USER_MODEL_ID)? != APP_ID {
+            return Ok(false);
+        }
+        let expected = super::toast_activator::activator_clsid_string();
+        let actual = property_string(&store, &PKEY_APP_USER_MODEL_TOAST_ACTIVATOR)?;
+        Ok(actual
+            .trim_matches(['{', '}'])
+            .eq_ignore_ascii_case(expected.trim_matches(['{', '}'])))
+    }
+}
+
+fn update_shortcut(path: &Path, exe: &Path) -> Result<bool, String> {
+    if shortcut_matches(path, exe)? {
+        return Ok(false);
+    }
+    write_shortcut(path, exe)?;
+    Ok(true)
+}
+
 /// Writes a Start menu shortcut at `path` for `exe` with this profile's notification identity.
 pub fn write_shortcut(path: &Path, exe: &Path) -> Result<(), String> {
     let _com = ComApartment::enter()?;
@@ -160,9 +226,13 @@ pub fn write_shortcut(path: &Path, exe: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Writes or updates this profile's Start menu shortcut for `exe`.
-pub fn ensure(exe: &Path) -> Result<(), String> {
-    write_shortcut(&shortcut_path()?, exe)
+/// Writes or updates this profile's Start menu shortcut for `exe` when `create` is true. An
+/// installed release owns the Start menu entry; a portable copy or a source build leaves it alone.
+pub fn ensure(exe: &Path, create: bool) -> Result<(), String> {
+    if !create {
+        return Ok(());
+    }
+    update_shortcut(&shortcut_path()?, exe).map(|_| ())
 }
 
 /// Removes this profile's Start menu shortcut, when present.
@@ -186,8 +256,18 @@ mod tests {
     fn a_start_menu_shortcut_carries_the_notification_identity() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("Hyperbox.lnk");
-        write_shortcut(&path, Path::new(r"C:\Program Files\Hyperbox\hyperbox.exe")).unwrap();
-        write_shortcut(&path, Path::new(r"C:\Program Files\Hyperbox\hyperbox.exe")).unwrap();
+        let exe = Path::new(r"C:\Program Files\Hyperbox\hyperbox.exe");
+        write_shortcut(&path, exe).unwrap();
+        let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        assert!(!update_shortcut(&path, exe).unwrap());
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+            modified
+        );
+        let moved = Path::new(r"C:\Program Files\Hyperbox\moved\hyperbox.exe");
+        assert!(update_shortcut(&path, moved).unwrap());
+        assert!(shortcut_matches(&path, moved).unwrap());
 
         let _com = ComApartment::enter().unwrap();
         let store: IPropertyStore = unsafe {

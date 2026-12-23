@@ -26,7 +26,7 @@ use hyperbox_desktop::launch::Launch;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::Instance;
+pub use windows::{Instance, notify_existing_activation};
 
 /// The launcher socket's file name in the profile's data folder (on Windows, the name of its
 /// pipe, `ipc::pipe_name`).
@@ -67,7 +67,7 @@ pub(crate) fn activate_window(token: &cxx_qt_lib::QString) {
 }
 
 /// Raises the main window for a Windows notification activation from a COM thread.
-pub(crate) fn notification_activated() {
+pub fn notification_activated() {
     ffi::hyperbox_app_notification_activated();
 }
 

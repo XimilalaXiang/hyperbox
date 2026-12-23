@@ -85,7 +85,12 @@ impl Platform for Windows {
         unsafe { SetCurrentProcessExplicitAppUserModelID(id.as_ptr()) };
         let registered = std::env::current_exe()
             .map_err(|e| e.to_string())
-            .and_then(|exe| hyperbox_desktop::windows::install::register(&exe));
+            .and_then(|exe| {
+                hyperbox_desktop::windows::install::register(
+                    &exe,
+                    crate::install::manages_shortcut(),
+                )
+            });
         if let Err(e) = registered {
             log::warn!("Windows does not know this install of Hyperbox: {e}");
         }
@@ -97,15 +102,19 @@ impl Platform for Windows {
         }
     }
 
+    fn hand_off_notification_activation(&self) -> bool {
+        crate::instance::notify_existing_activation()
+    }
+
     fn start_notification_activator(&self) {
-        if let Err(e) = hyperbox_desktop::windows::toast_activator::start() {
-            log::warn!("the Windows toast activator did not start: {e}");
-        }
+        hyperbox_desktop::windows::toast_activator::start();
     }
 
     fn watch_notification_activations(&self) {
-        hyperbox_desktop::windows::toast_activator::set_handler(|| {
-            crate::instance::notification_activated();
+        hyperbox_desktop::windows::toast_activator::set_handler(|arguments| {
+            if !hyperbox_desktop::notifications::toast_activated(arguments) {
+                crate::instance::notification_activated();
+            }
         });
     }
 

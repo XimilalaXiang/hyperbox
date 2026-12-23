@@ -151,6 +151,19 @@ fn marker_for(exe: &Path, dir: &Path) -> Option<String> {
     std::fs::read_to_string(dir.join(MARKER)).ok()
 }
 
+/// Whether this process is a Setup install that owns the Start menu shortcut. A portable folder
+/// or a source build leaves the person's shortcuts alone.
+pub fn manages_shortcut() -> bool {
+    #[cfg(feature = "updater")]
+    {
+        crate::updater::is_installed()
+    }
+    #[cfg(not(feature = "updater"))]
+    {
+        false
+    }
+}
+
 /// Rules 1 and 2 only: a package install, before the updater may start. Reads one small file.
 pub fn is_package() -> bool {
     UPDATE_EXPLANATION.is_some_and(|t| !t.trim().is_empty()) || read_marker().is_some()

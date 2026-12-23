@@ -63,7 +63,7 @@ Item {
             { what: "an unanswered query is unknown, not off or on", until: () => test.row && test.row.state === "unknown",
               then: () => {
                   check(test.row.status === "warning", "unknown has a warning mark, got " + test.row.status)
-                  check(test.row.description === "Hyperbox cannot determine the notification status. Check System Settings.",
+                  check(test.row.description === "Hyperbox could not read the notification setting. Check System Settings.",
                         "unknown description, got " + test.row.description)
                   check(test.named("systemNotificationSettings").visible, "System Settings can still open")
                   fakeSystem.notifications = "needsYou"

@@ -116,6 +116,12 @@ pub trait Platform: Sync {
     /// window loaded.
     fn serve_launches(&self) {}
 
+    /// Hands a DCOM-launched notification activation to a running instance before taking the
+    /// profile lock. `true`: it was handed off and this process must exit.
+    fn hand_off_notification_activation(&self) -> bool {
+        false
+    }
+
     /// Starts the platform's notification activation service, before the window exists
     /// (Windows: the COM class object for toast clicks).
     fn start_notification_activator(&self) {}

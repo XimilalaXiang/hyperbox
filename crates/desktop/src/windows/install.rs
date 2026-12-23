@@ -40,8 +40,9 @@ fn open_command(exe: &Path) -> String {
 const ICON_PNG: &[u8] = include_bytes!("../../../ui/images/hyperbox-icon@2x.png");
 
 /// Writes every registration for the executable `exe`; call at each start, so a moved or
-/// updated install points to its new path. Returns the first failure.
-pub fn register(exe: &Path) -> Result<(), String> {
+/// updated install points to its new path. `create_shortcut` is true for a Setup install only.
+/// Returns the first failure.
+pub fn register(exe: &Path, create_shortcut: bool) -> Result<(), String> {
     let hkcu = HKEY_CURRENT_USER;
     let icon_png = hyperbox_core::profile::home().join("app-icon.png");
     if std::fs::read(&icon_png).ok().as_deref() != Some(ICON_PNG) {
@@ -98,7 +99,7 @@ pub fn register(exe: &Path) -> Result<(), String> {
     if starts_at_login() {
         set_login(exe, true)?;
     }
-    shortcut::ensure(exe)?;
+    shortcut::ensure(exe, create_shortcut)?;
     Ok(())
 }
 

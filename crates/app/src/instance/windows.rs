@@ -11,8 +11,12 @@ use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_NO_DATA, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GetLastError, HANDLE,
-    INVALID_HANDLE_VALUE,
+    INVALID_HANDLE_VALUE, LocalFree,
 };
+use windows_sys::Win32::Security::Authorization::{
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+};
+use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::Storage::FileSystem::{PIPE_ACCESS_INBOUND, ReadFile};
 use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_MESSAGE,
@@ -33,6 +37,8 @@ pub struct Instance {
     /// The pipe's name: `stop_accepting` connects to it to wake the reader.
     name: String,
     pipe: Pipe,
+    /// A session-wide pipe for a COM server that DCOM started beside an elevated instance.
+    activation_pipe: Option<Pipe>,
     /// The thread that reads the pipe, from `watch` on.
     reader: std::sync::Mutex<Option<std::thread::JoinHandle<()>>>,
     stopped: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -62,10 +68,18 @@ impl Instance {
             match lock.try_lock() {
                 Ok(()) => {
                     let pipe = Pipe::create(&name)?;
+                    let activation_pipe = match Pipe::create_accessible(&activation_pipe_name()) {
+                        Ok(pipe) => Some(pipe),
+                        Err(e) => {
+                            log::warn!("the Windows activation handoff pipe did not start: {e}");
+                            None
+                        }
+                    };
                     return Ok(Some(Self {
                         _lock: lock,
                         name,
                         pipe,
+                        activation_pipe,
                         reader: Default::default(),
                         stopped: Default::default(),
                     }));
@@ -109,6 +123,16 @@ impl Instance {
             }
         };
         *self.reader.lock().unwrap_or_else(|e| e.into_inner()) = reader;
+        if let Some(pipe) = &self.activation_pipe {
+            let handle = pipe.0 as usize;
+            let stopped = std::sync::Arc::clone(&self.stopped);
+            if let Err(e) = std::thread::Builder::new()
+                .name("toast-launcher".into())
+                .spawn(move || serve(handle as HANDLE, &stopped))
+            {
+                log::warn!("the Windows notification listener thread did not start: {e}");
+            }
+        }
     }
 
     /// Takes no more launches once the windows closed: the reader stops and the pipe closes, so
@@ -145,8 +169,44 @@ impl Pipe {
     /// The one instance of the pipe: message mode, local clients only. Its default access list
     /// lets only this user (and the system) write to it.
     fn create(name: &str) -> io::Result<Self> {
+        Self::create_with(name, std::ptr::null())
+    }
+
+    /// A pipe whose handler can be reached by this user's unelevated processes too. DCOM starts
+    /// the out-of-process COM server at medium integrity when Hyperbox itself is elevated.
+    fn create_accessible(name: &str) -> io::Result<Self> {
+        let sddl: Vec<u16> = "D:(A;;GRGW;;;IU)(A;;GA;;;SY)(A;;GA;;;BA)S:(ML;;NW;;;LW)"
+            .encode_utf16()
+            .chain([0])
+            .collect();
+        let mut descriptor: *mut core::ffi::c_void = std::ptr::null_mut();
+        // SAFETY: `sddl` is NUL-terminated; the returned descriptor is freed below.
+        let ok = unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                SDDL_REVISION_1,
+                &mut descriptor,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor,
+            bInheritHandle: 0,
+        };
+        // SAFETY: `attributes` and its descriptor live for this call.
+        let result = Self::create_with(name, &attributes);
+        // SAFETY: `descriptor` came from ConvertStringSecurityDescriptorToSecurityDescriptorW.
+        unsafe { LocalFree(descriptor) };
+        result
+    }
+
+    fn create_with(name: &str, attributes: *const SECURITY_ATTRIBUTES) -> io::Result<Self> {
         let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
-        // SAFETY: a NUL-terminated name; no security attributes.
+        // SAFETY: a NUL-terminated name and, when given, a valid security descriptor.
         let handle = unsafe {
             CreateNamedPipeW(
                 wide.as_ptr(),
@@ -156,7 +216,7 @@ impl Pipe {
                 0,
                 MAX_PAYLOAD as u32,
                 0,
-                std::ptr::null(),
+                attributes,
             )
         };
         if handle == INVALID_HANDLE_VALUE {
@@ -180,6 +240,23 @@ impl Drop for Pipe {
     fn drop(&mut self) {
         self.close();
     }
+}
+
+/// The pipe that receives DCOM's activation for the signed-in user. Its name is independent of
+/// the profile folder, because DCOM starts the server without the owner's environment.
+fn activation_pipe_name() -> String {
+    let identity = format!(
+        "{}\\{}\\{}",
+        std::env::var("USERDOMAIN").unwrap_or_default(),
+        std::env::var("USERNAME").unwrap_or_default(),
+        hyperbox_core::profile::APP_ID
+    );
+    hyperbox_core::ipc::pipe_name(Path::new(&identity), "toast")
+}
+
+/// Hands a DCOM-launched activation to the running Hyperbox. False when no owner is listening.
+pub fn notify_existing_activation() -> bool {
+    send(&activation_pipe_name(), b"open\n").is_ok()
 }
 
 /// A second start's side: one message with the launch. A plain start has an empty payload, and

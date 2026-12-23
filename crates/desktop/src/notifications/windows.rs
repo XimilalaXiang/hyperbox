@@ -8,7 +8,8 @@
 //! Also the start at login: the `Run` key (`windows::install`). Windows lets every app run on
 //! with no window.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
 
 use tokio::sync::mpsc;
 use windows::Data::Xml::Dom::XmlDocument;
@@ -31,6 +32,17 @@ const SERVICE: &str = "windows";
 const GROUP: &str = "mail";
 /// A button's activation argument: this, then the button's action.
 const ACTION: &str = "action:";
+/// The toast's default activation argument: this, then its notice number.
+const NOTICE: &str = "notice:";
+/// The notices of the connected [`System`], for a COM activation that arrives on its own thread.
+/// `shown` keeps an id after its WinRT event, so the other activation path does not raise the
+/// window a second time for a `join` button or another action.
+static ACTIVE: Mutex<Option<Active>> = Mutex::new(None);
+
+struct Active {
+    sender: mpsc::UnboundedSender<NoticeEvent>,
+    shown: HashSet<u32>,
+}
 
 fn failed(what: &str, e: windows::core::Error) -> Error {
     Error(format!("Windows could not {what}: {}", e.message()))
@@ -60,6 +72,58 @@ pub fn state() -> crate::system::Notifications {
     permission().state()
 }
 
+impl Permission {
+    /// The state that Settings shows for the permission Windows reported.
+    fn state(self) -> crate::system::Notifications {
+        use crate::system::Notifications;
+        match self {
+            Permission::Allowed => Notifications::On,
+            Permission::Denied => Notifications::Off,
+            Permission::Unknown => Notifications::Unknown,
+        }
+    }
+}
+
+/// The notice and button action in a toast activation argument, or `None` for an older toast
+/// that has no notice number.
+fn decode_activation(arguments: &str) -> Option<(NoticeId, Option<String>)> {
+    let mut id = None;
+    let mut action = None;
+    for part in arguments.split('|') {
+        if let Some(rest) = part.strip_prefix(ACTION) {
+            action = Some(rest.to_owned());
+        } else if let Some(rest) = part.strip_prefix(NOTICE) {
+            id = rest.parse::<u32>().ok().map(|n| NoticeId::new(SERVICE, n));
+        }
+    }
+    id.map(|id| (id, action))
+}
+
+/// Passes a COM toast activation to the connected notifier. Returns false when this process is
+/// not showing that notice (or has no notifier), so the caller raises the window as a fallback.
+pub fn toast_activated(arguments: &str) -> bool {
+    let Some((id, action)) = decode_activation(arguments) else {
+        return false;
+    };
+    let sender = {
+        let mut active = ACTIVE.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(active) = active.as_mut() else {
+            return false;
+        };
+        if !active.shown.contains(&id.number()) {
+            return false;
+        }
+        active.sender.clone()
+    };
+    sender
+        .send(NoticeEvent::Activated {
+            id,
+            token: None,
+            action,
+        })
+        .is_ok()
+}
+
 /// The toasts of this app identity.
 pub struct System {
     notifier: ToastNotifier,
@@ -73,6 +137,10 @@ pub struct System {
 pub async fn connect() -> Result<System> {
     let notifier = notifier().map_err(|e| failed("open its notifications", e))?;
     let (sender, events) = mpsc::unbounded_channel();
+    *ACTIVE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Active {
+        sender: sender.clone(),
+        shown: HashSet::new(),
+    });
     Ok(System {
         notifier,
         sender,
@@ -100,10 +168,11 @@ fn escape(text: &str) -> String {
     out
 }
 
-/// The toast's XML: the summary, the body and the buttons.
-fn toast_xml(notice: &Notice<'_>) -> String {
+/// The toast's XML: the summary, the body and the buttons. Both the body and each button carry
+/// the notice number, because a COM activation receives only the argument, never the tag.
+fn toast_xml(number: u32, notice: &Notice<'_>) -> String {
     let mut xml = format!(
-        "<toast><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text>\
+        "<toast launch=\"{NOTICE}{number}\"><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text>\
          </binding></visual>",
         escape(notice.summary),
         escape(notice.body)
@@ -112,7 +181,7 @@ fn toast_xml(notice: &Notice<'_>) -> String {
         xml.push_str("<actions>");
         for (action, label) in notice.buttons {
             xml.push_str(&format!(
-                "<action content=\"{}\" arguments=\"{ACTION}{}\" activationType=\"foreground\"/>",
+                "<action content=\"{}\" arguments=\"{ACTION}{}|{NOTICE}{number}\" activationType=\"foreground\"/>",
                 escape(label),
                 escape(action)
             ));
@@ -126,7 +195,7 @@ fn toast_xml(notice: &Notice<'_>) -> String {
 impl System {
     fn toast(&self, number: u32, notice: &Notice<'_>) -> windows::core::Result<ToastNotification> {
         let document = XmlDocument::new()?;
-        document.LoadXml(&HSTRING::from(toast_xml(notice)))?;
+        document.LoadXml(&HSTRING::from(toast_xml(number, notice)))?;
         let toast = ToastNotification::CreateToastNotification(&document)?;
         toast.SetTag(&HSTRING::from(number.to_string()))?;
         toast.SetGroup(&HSTRING::from(GROUP))?;
@@ -135,13 +204,15 @@ impl System {
         let clicked = id.clone();
         toast.Activated(&TypedEventHandler::<ToastNotification, IInspectable>::new(
             move |_, args| {
-                let action = args
+                let arguments = args
                     .as_ref()
                     .and_then(|a| a.cast::<ToastActivatedEventArgs>().ok())
                     .and_then(|a| a.Arguments().ok())
-                    .and_then(|a| a.to_string().strip_prefix(ACTION).map(str::to_owned));
+                    .map(|a| a.to_string())
+                    .unwrap_or_default();
+                let (id, action) = decode_activation(&arguments).unwrap_or((clicked.clone(), None));
                 let _ = sender.send(NoticeEvent::Activated {
-                    id: clicked.clone(),
+                    id,
                     token: None,
                     action,
                 });
@@ -195,6 +266,9 @@ impl Notifier for System {
         self.notifier
             .Show(&toast)
             .map_err(|e| failed("show a notification", e))?;
+        if let Some(active) = ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            active.shown.insert(number);
+        }
         self.shown.insert(number, toast);
         Ok(NoticeId::new(SERVICE, number))
     }
@@ -202,6 +276,9 @@ impl Notifier for System {
     async fn close(&mut self, id: &NoticeId) -> Result<()> {
         if id.service() != SERVICE || self.shown.remove(&id.number()).is_none() {
             return Ok(());
+        }
+        if let Some(active) = ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            active.shown.remove(&id.number());
         }
         ToastNotificationManager::History()
             .and_then(|h| {
@@ -216,6 +293,9 @@ impl Notifier for System {
 
     async fn close_all(&mut self) {
         self.shown.clear();
+        if let Some(active) = ACTIVE.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            active.shown.clear();
+        }
         let _ = ToastNotificationManager::History()
             .and_then(|h| h.RemoveGroupWithId(&HSTRING::from(GROUP), &HSTRING::from(APP_ID)));
     }
@@ -259,7 +339,7 @@ mod tests {
             category: Category::MailArrived,
             buttons: &[("archive", "Archive")],
         };
-        let xml = toast_xml(&notice);
+        let xml = toast_xml(1, &notice);
         assert!(
             xml.contains("<text>Sam &lt;sam@example.com&gt;</text>"),
             "{xml}"
@@ -268,10 +348,25 @@ mod tests {
             xml.contains("<text>R&amp;D &quot;plans&quot; </text>"),
             "{xml}"
         );
+        assert!(xml.contains("launch=\"notice:1\""), "{xml}");
         assert!(
-            xml.contains("content=\"Archive\" arguments=\"action:archive\""),
+            xml.contains("content=\"Archive\" arguments=\"action:archive|notice:1\""),
             "{xml}"
         );
+    }
+
+    #[test]
+    fn activation_arguments_identify_the_notice_and_button() {
+        let (id, action) = decode_activation("notice:7").unwrap();
+        assert_eq!(id, NoticeId::new(SERVICE, 7));
+        assert_eq!(action, None);
+
+        let (id, action) = decode_activation("action:archive|notice:12").unwrap();
+        assert_eq!(id, NoticeId::new(SERVICE, 12));
+        assert_eq!(action.as_deref(), Some("archive"));
+
+        assert!(decode_activation("").is_none());
+        assert!(decode_activation("action:archive").is_none());
     }
 
     #[test]

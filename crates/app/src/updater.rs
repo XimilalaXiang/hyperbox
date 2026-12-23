@@ -84,6 +84,13 @@ pub fn active() -> bool {
     MANAGER.get().is_some()
 }
 
+/// This is a Setup install, not a portable zip.
+pub fn is_installed() -> bool {
+    MANAGER
+        .get()
+        .is_some_and(|manager| !manager.get_is_portable())
+}
+
 /// One request to the feed. `Ok(None)`: this is the newest version.
 pub fn check() -> Result<Option<Found>, String> {
     let manager = MANAGER.get().ok_or("no updater")?;

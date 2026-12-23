@@ -33,7 +33,9 @@ pub use macos::{Mac, System, connect, permission, read_background, request_backg
 #[cfg(target_os = "linux")]
 pub use portal::Portal;
 #[cfg(windows)]
-pub use windows::{System, connect, permission, read_background, request_background, state};
+pub use windows::{
+    System, connect, permission, read_background, request_background, state, toast_activated,
+};
 
 /// The app ID: the desktop entry, the D-Bus name and the Wayland app ID. A dev profile has its
 /// own (`hyperbox_core::profile`), so it runs beside an installed Hyperbox.
@@ -159,16 +161,6 @@ pub enum Permission {
 }
 
 impl Permission {
-    /// The state that Settings shows for the permission a platform reported.
-    pub(crate) fn state(self) -> crate::system::Notifications {
-        use crate::system::Notifications;
-        match self {
-            Permission::Allowed => Notifications::On,
-            Permission::Denied => Notifications::Off,
-            Permission::Unknown => Notifications::Unknown,
-        }
-    }
-
     /// Why `--test-notification` fails after the notifier accepted the request, if it must.
     pub fn test_notification_failure(self) -> Option<&'static str> {
         match self {
@@ -178,7 +170,7 @@ impl Permission {
                  system's notification settings",
             ),
             Permission::Unknown => {
-                Some("Hyperbox cannot determine the notification status: check System Settings")
+                Some("Hyperbox could not read the notification setting: check System Settings")
             }
         }
     }
@@ -228,14 +220,6 @@ pub fn debug(message: impl FnOnce() -> String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::system::Notifications;
-
-    #[test]
-    fn permission_state_keeps_unknown_apart_from_allowed_and_denied() {
-        assert_eq!(Permission::Allowed.state(), Notifications::On);
-        assert_eq!(Permission::Denied.state(), Notifications::Off);
-        assert_eq!(Permission::Unknown.state(), Notifications::Unknown);
-    }
 
     #[test]
     fn test_notification_separates_allowed_denied_and_unknown_permissions() {
@@ -248,7 +232,7 @@ mod tests {
         assert!(
             Permission::Unknown
                 .test_notification_failure()
-                .is_some_and(|reason| reason.contains("cannot determine"))
+                .is_some_and(|reason| reason.contains("could not read"))
         );
     }
 }

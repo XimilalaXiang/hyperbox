@@ -64,6 +64,13 @@ fn main() {
     };
     // The launcher files of this install (an AppImage, or a dev profile with its dev icon).
     platform.integrate(&hyperbox::service::data_home());
+    // DCOM starts a second server when the running one is elevated (COM cannot cross that
+    // boundary). Hand the click to the running instance and end this process.
+    if args.iter().any(|a| a.eq_ignore_ascii_case("-Embedding"))
+        && platform.hand_off_notification_activation()
+    {
+        return;
+    }
     let mode = if demo {
         hyperbox::service::Mode::Demo
     } else {

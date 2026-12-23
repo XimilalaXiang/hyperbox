@@ -36,43 +36,44 @@ pub fn activator_clsid_string() -> String {
 }
 
 static STATE: Mutex<State> = Mutex::new(State {
-    pending: false,
+    pending: Vec::new(),
     handler: None,
 });
-static STARTED: OnceLock<std::result::Result<(), String>> = OnceLock::new();
+static STARTED: OnceLock<()> = OnceLock::new();
 
 struct State {
-    pending: bool,
-    handler: Option<Arc<dyn Fn() + Send + Sync>>,
+    pending: Vec<String>,
+    handler: Option<Arc<dyn Fn(&str) + Send + Sync>>,
 }
 
-/// Calls `handler` when Windows activates a toast. The handler is set after the main window
-/// exists; an activation that Windows started this process for waits until then.
-pub fn set_handler(handler: impl Fn() + Send + Sync + 'static) {
-    let handler: Arc<dyn Fn() + Send + Sync> = Arc::new(handler);
+/// Calls `handler` with the COM activation arguments when Windows activates a toast. The handler
+/// is set after the main window exists; an activation that Windows started this process for waits
+/// until then.
+pub fn set_handler(handler: impl Fn(&str) + Send + Sync + 'static) {
+    let handler: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(handler);
     let pending = {
         let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
         state.handler = Some(handler.clone());
         std::mem::take(&mut state.pending)
     };
-    if pending {
-        handler();
+    for arguments in pending {
+        handler(&arguments);
     }
 }
 
-fn activated() {
+fn activated(arguments: String) {
     let handler = {
         let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
         match &state.handler {
             Some(handler) => Some(handler.clone()),
             None => {
-                state.pending = true;
-                None
+                state.pending.push(arguments);
+                return;
             }
         }
     };
     if let Some(handler) = handler {
-        handler();
+        handler(&arguments);
     }
 }
 
@@ -106,11 +107,13 @@ impl INotificationActivationCallback_Impl for Activator_Impl {
     fn Activate(
         &self,
         _app_usermodel_id: &PCWSTR,
-        _invoked_args: &PCWSTR,
+        invoked_args: &PCWSTR,
         _data: *const NOTIFICATION_USER_INPUT_DATA,
         _count: u32,
     ) -> Result<()> {
-        activated();
+        // SAFETY: COM owns the NUL-terminated argument string for this call.
+        let arguments = unsafe { invoked_args.to_string() }.unwrap_or_default();
+        activated(arguments);
         Ok(())
     }
 }
@@ -128,32 +131,26 @@ impl Drop for Registration {
 }
 
 /// Registers the COM toast activator on a thread of its own. Call once, for the real profile.
-pub fn start() -> std::result::Result<(), String> {
-    STARTED
-        .get_or_init(|| {
-            let (ready, result) = std::sync::mpsc::channel();
-            std::thread::Builder::new()
-                .name("toast-activator".into())
-                .spawn(move || match register() {
-                    Ok(registration) => {
-                        let _ = ready.send(Ok(()));
-                        // Keep the factory and this COM apartment alive for the life of the
-                        // process; the main function ends the whole process explicitly.
-                        std::mem::forget(registration);
-                        loop {
-                            std::thread::park();
-                        }
+/// The registration does not block the caller; a failure is logged from the thread.
+pub fn start() {
+    STARTED.get_or_init(|| {
+        let spawned = std::thread::Builder::new()
+            .name("toast-activator".into())
+            .spawn(move || match register() {
+                Ok(registration) => {
+                    // Keep the factory and this COM apartment alive for the life of the process;
+                    // the main function ends the whole process explicitly.
+                    std::mem::forget(registration);
+                    loop {
+                        std::thread::park();
                     }
-                    Err(error) => {
-                        let _ = ready.send(Err(error));
-                    }
-                })
-                .map_err(|e| format!("the toast activator thread: {e}"))?;
-            result
-                .recv_timeout(std::time::Duration::from_secs(5))
-                .map_err(|_| "the toast activator did not start in 5 s".to_string())?
-        })
-        .clone()
+                }
+                Err(error) => log::warn!("the Windows toast activator did not start: {error}"),
+            });
+        if let Err(error) = spawned {
+            log::warn!("the Windows toast activator thread did not start: {error}");
+        }
+    });
 }
 
 fn register() -> std::result::Result<Registration, String> {
@@ -182,6 +179,7 @@ fn register() -> std::result::Result<Registration, String> {
 mod tests {
     use super::*;
     use windows::Win32::System::Com::{CLSCTX_LOCAL_SERVER, CoCreateInstance};
+    use windows::core::HSTRING;
 
     #[test]
     fn every_profile_has_a_stable_activator_class_id() {
@@ -193,28 +191,46 @@ mod tests {
     }
 
     #[test]
-    fn a_registered_activator_raises_the_handler() {
+    fn a_registered_activator_passes_the_invoked_arguments_to_the_handler() {
         let (raised, calls) = std::sync::mpsc::channel();
-        set_handler(move || {
-            let _ = raised.send(());
+        set_handler(move |arguments| {
+            let _ = raised.send(arguments.to_owned());
         });
-        start().unwrap();
+        start();
         let caller = std::thread::spawn(|| {
             // SAFETY: this test thread initializes COM for its own call.
             unsafe {
                 CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap();
-                let callback: INotificationActivationCallback =
-                    CoCreateInstance(&activator_clsid(), None::<&IUnknown>, CLSCTX_LOCAL_SERVER)
-                        .unwrap();
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                let callback: INotificationActivationCallback = loop {
+                    match CoCreateInstance(
+                        &activator_clsid(),
+                        None::<&IUnknown>,
+                        CLSCTX_LOCAL_SERVER,
+                    ) {
+                        Ok(callback) => break callback,
+                        Err(_) if std::time::Instant::now() < deadline => {
+                            std::thread::sleep(std::time::Duration::from_millis(20));
+                        }
+                        Err(error) => panic!("the activator was not registered: {error}"),
+                    }
+                };
                 callback
-                    .Activate(PCWSTR::null(), PCWSTR::null(), &[])
+                    .Activate(
+                        PCWSTR::null(),
+                        &HSTRING::from("action:archive|notice:7"),
+                        &[],
+                    )
                     .unwrap();
                 windows::Win32::System::Com::CoUninitialize();
             }
         });
-        calls
-            .recv_timeout(std::time::Duration::from_secs(5))
-            .expect("the COM activation reached the handler");
+        assert_eq!(
+            calls
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .expect("the COM activation reached the handler"),
+            "action:archive|notice:7"
+        );
         caller.join().unwrap();
     }
 }
