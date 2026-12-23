@@ -82,7 +82,7 @@ Item {
     }
     // A system state on any desktop, as SystemSetup reads it on macOS:
     // mac_<notifications>_<login>_<mail>[_nobadge|_unread], such as general+mac_off_approval_other or
-    // notifications+mac_on_on_hyperbox_nobadge. Notifications: on, off, quiet or unasked; _unread
+    // notifications+mac_on_on_hyperbox_nobadge. Notifications: on, off, quiet, unasked or unknown; _unread
     // has the Dock badge count all unread mail.
     QtObject {
         id: fakeSystem
@@ -102,7 +102,7 @@ Item {
     }
     function useMac(state) {
         const [, notifications, login, mail, badge] = state.split("_")
-        fakeSystem.notifications = { on: "ok", off: "needsYou", quiet: "needsYou", unasked: "unasked" }[notifications] ?? "ok"
+        fakeSystem.notifications = { on: "ok", off: "needsYou", quiet: "needsYou", unasked: "unasked", unknown: "unknown" }[notifications] ?? "ok"
         fakeSystem.bannersOff = notifications === "quiet"
         fakeSystem.login = login === "approval" ? "needsYou" : "ok"
         fakeSystem.defaultMail = mail === "hyperbox" ? "ok" : "needsYou"
