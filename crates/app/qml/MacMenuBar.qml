@@ -6,9 +6,9 @@ import Hyperbox.Ui
 // The native menu bar on macOS (Main.qml makes it there only): the app menu (About, Settings,
 // Quit, which Cocoa places by their roles), File, Edit, View, Window and Help. The items call the
 // window's own entry points, so a menu, the keyboard and the palette do the same thing. Edit's
-// items forward to the focused text or web view: a menu key equivalent fires before the key
-// reaches the window, so without the forward Cmd+C would copy nothing. Menu titles follow the
-// macOS convention of title case.
+// items forward to the focused text or web view of the window in front: a menu key equivalent fires
+// before the key reaches the window, so without the forward Cmd+C would copy nothing. Menu titles
+// follow the macOS convention of title case.
 Native.MenuBar {
     id: bar
     required property var host
@@ -18,7 +18,7 @@ Native.MenuBar {
         return Keymap.sequences(action)[0] ?? ""
     }
     function editFocused(method) {
-        const item = host.activeFocusItem
+        const item = host.frontWindow().activeFocusItem
         if (item && typeof item[method] === "function") item[method]()
     }
 
@@ -49,8 +49,15 @@ Native.MenuBar {
     }
     Native.Menu {
         title: qsTr("Window")
-        Native.MenuItem { text: qsTr("Minimize"); shortcut: bar.firstKey("app.minimize"); onTriggered: bar.host.showMinimized() }
-        Native.MenuItem { text: qsTr("Zoom"); onTriggered: bar.host.visibility === Window.Maximized ? bar.host.showNormal() : bar.host.showMaximized() }
+        Native.MenuItem { text: qsTr("Minimize"); shortcut: bar.firstKey("app.minimize"); onTriggered: bar.host.frontWindow().showMinimized() }
+        Native.MenuItem {
+            text: qsTr("Zoom")
+            onTriggered: {
+                const front = bar.host.frontWindow()
+                if (front.visibility === Window.Maximized) front.showNormal()
+                else front.showMaximized()
+            }
+        }
     }
     Native.Menu {
         title: qsTr("Help")

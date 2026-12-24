@@ -99,6 +99,19 @@ QtObject {
         return locale.toString(shown, "f", shown % 1 === 0 ? 0 : 1) + "\u00a0" + units[unit]
     }
 
+    // A count in a small space, as the sidebar shows it: exact up to 999, then in thousands and
+    // millions, rounded down, with "+" when it was rounded: "1k", "1.2k+", "14k+", "1.2M+".
+    function count(n) {
+        if (n < 1000) return String(n)
+        const unit = n < 1000000 ? 1000 : 1000000
+        const step = n < 10 * unit ? unit / 10 : unit
+        return Math.floor(n / step) * step / unit + (unit === 1000 ? "k" : "M") + (n % step > 0 ? "+" : "")
+    }
+    // The exact count, for the words beside a short one: "14,321".
+    function exactCount(n) {
+        return Number(n).toLocaleString(locale, "f", 0)
+    }
+
     // An event's length as the event form shows it: "45 min", "1 hr", "1 hr 30 min".
     function eventLength(minutes) {
         const hours = Math.floor(minutes / 60), rest = minutes % 60

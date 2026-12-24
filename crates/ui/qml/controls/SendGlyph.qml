@@ -126,6 +126,13 @@ Item {
         width: root.size
         height: root.size
 
+        Icon {
+            visible: !Graphics.shaders
+            name: root.name
+            size: root.size
+            stroke: root.stroke
+            color: root.color
+        }
         ShaderEffect {
             id: effect
 

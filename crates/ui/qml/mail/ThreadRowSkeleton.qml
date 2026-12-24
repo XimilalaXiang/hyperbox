@@ -10,6 +10,7 @@ ColumnLayout {
 
     property int rows: 6
     property string density: "compact"
+    property bool wide: false
     readonly property int rowHeight: density === "comfortable" ? Theme.rowComfortable : Theme.rowCompact
     // The wait before the rows show, in ms (Theme.timing.delaySkeleton).
     property int delay: Theme.timing.delaySkeleton
@@ -59,6 +60,7 @@ ColumnLayout {
             required property int index
             readonly property var barWidths: root.widths[index % root.widths.length]
             density: root.density
+            wide: root.wide
             Layout.fillWidth: true
             enabled: false
             focusPolicy: Qt.NoFocus

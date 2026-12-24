@@ -243,6 +243,12 @@ Item {
             readonly property real period: 4
             readonly property real thickness: 1.25
             fragmentShader: "qrc:/qt/qml/Hyperbox/Ui/qml/foundation/shaders/spellwave.frag.qsb"
+            Rectangle {
+                visible: !Graphics.shaders
+                anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter }
+                height: 1
+                color: parent.color
+            }
         }
     }
 

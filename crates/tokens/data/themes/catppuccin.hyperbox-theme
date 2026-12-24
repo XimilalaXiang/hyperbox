@@ -5,10 +5,22 @@
   "author": "Catppuccin",
   "dark": {
     "accent": "oklch(0.7871 0.1187 304.8)",
-    "neutral": "oklch(0.2429 0.0304 283.9)"
+    "neutral": "oklch(0.2429 0.0304 283.9)",
+    "code": {
+      "name": "#89b4fa",
+      "attr": "#f9e2af",
+      "value": "#a6e3a1",
+      "mark": "#cba6f7"
+    }
   },
   "light": {
     "accent": "oklch(0.5547 0.2503 297.0)",
-    "neutral": "oklch(0.9578 0.0058 264.5)"
+    "neutral": "oklch(0.9578 0.0058 264.5)",
+    "code": {
+      "name": "#1e66f5",
+      "attr": "#df8e1d",
+      "value": "#40a02b",
+      "mark": "#8839ef"
+    }
   }
 }

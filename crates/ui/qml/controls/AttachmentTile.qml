@@ -189,7 +189,7 @@ T.Control {
             Item {
                 id: thumbClip
                 anchors.fill: parent
-                layer.enabled: true
+                layer.enabled: Graphics.shaders
                 layer.effect: MultiEffect {
                     maskEnabled: true
                     maskSource: corners

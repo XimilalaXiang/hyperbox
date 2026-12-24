@@ -14,6 +14,15 @@ Choose **Does not repeat** in the new-event card to set a repeat schedule. For a
 
 For a development build, enable the **Google Calendar API** in the Google Cloud project that owns your desktop OAuth client (see [Sign-in clients](../CONTRIBUTING.md#sign-in-clients-for-source-builds)). The app uses the same desktop client as Gmail sign-in. If the OAuth app is in Testing, use an account listed under its test users. [Google Calendar API setup](https://developers.google.com/workspace/calendar/api/quickstart/python#enable_the_api)
 
+## View original
+
+See a message exactly as it was sent: open its **More actions** menu and choose **View original**, or press <kbd>Ctrl</kbd>+<kbd>U</kbd>. Hyperbox downloads the original from your server and shows it in a window with four tabs:
+
+- **Source**: the headers and the body with colors. <kbd>Ctrl</kbd>+<kbd>F</kbd> finds text, **Copy source** copies all of it, and **Save as .eml** saves it as a file that other mail apps open.
+- **Parts**: each part of the message with its type, size and encoding. Preview a part, or save it.
+- **Authentication**: what your server found when it checked the sender (SPF, DKIM and DMARC), in plain words. Hyperbox shows only results that your own server wrote.
+- **Delivery path**: each server that moved the message, and how long each step took. A sender can write false steps, so Hyperbox marks the steps that your own server wrote.
+
 ## AI agents
 
 Hyperbox has a built-in MCP server, so an AI agent on your computer (Claude Code, Codex, Cursor or another MCP client) can use your mail and calendar.

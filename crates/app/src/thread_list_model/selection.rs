@@ -85,8 +85,9 @@ impl Selection {
         self.set = self.checked.iter().copied().collect();
     }
 
-    /// `Ctrl A`: every row of the list. The first row counts as checked last, so the summary's
-    /// deck shows the top of the list.
+    /// `Ctrl A` (every row of the list) and Select unread (the unread ones): replaces the checks
+    /// with `order`. The first row counts as checked last, so the summary's deck shows the top of
+    /// the list.
     pub(super) fn all(&mut self, order: &[ThreadId]) {
         self.checked = order.iter().rev().copied().collect();
         self.set = order.iter().copied().collect();

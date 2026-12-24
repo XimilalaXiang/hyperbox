@@ -9,13 +9,16 @@ import Hyperbox.Ui
 //     if (Keymap.matches("compose.send", event)) …                       // a control that reads keys
 // An action id is `<area>.<action>` (crates/keymap/src/actions.rs); a key written anywhere else
 // fails `tests/qml_literals.rs` there.
-// Settings › Keyboard changes the person's own keys through the calls at the end.
+// Settings › Keyboard changes the preset and the person's own keys through the calls at the end.
 QtObject {
     // The parsed table, once per change: { actions: { <action>: { hints, keys, scopes, steps } },
-    // problems: [{ index, action, keys, reason, clash, presses }] }.
+    // problems: [{ index, action, keys, reason, clash, presses }], preset, presets: [{ id, name }] }.
     readonly property var table: JSON.parse(KeymapEngine.table)
     readonly property var actions: table.actions
     readonly property var problems: table.problems
+    // The set of built-in keys in use: its id, and every one there is.
+    readonly property string preset: table.preset
+    readonly property var presets: table.presets
 
     // Every key of `action` as Qt's Shortcut takes it, from its key `from` on (a key with Enter is
     // two: Return and the keypad's Enter).
@@ -38,6 +41,13 @@ QtObject {
     function matches(action, event) {
         return KeymapEngine.matches(action, event.key, event.modifiers)
     }
+
+    // The keys of the person's own that would not work with the preset `id`, as `problems`.
+    function presetClashes(id) {
+        return JSON.parse(KeymapEngine.presetClashes(id))
+    }
+    // Takes the built-in keys of the preset `id`; it can be undone. False: nothing changed.
+    function setPreset(id) { return KeymapEngine.setPreset(id) }
 
     // What adding `keys` (portable text, "G,I") to `action` would answer: { ok, reason, clashes,
     // shadows }, with no change.

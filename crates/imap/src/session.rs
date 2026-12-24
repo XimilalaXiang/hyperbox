@@ -1378,6 +1378,14 @@ fn is_throttled(text: &str) -> bool {
     code(text).is_some_and(|code| code.eq_ignore_ascii_case("THROTTLED"))
 }
 
+/// `error`, the text of a refused command (see [`check`]), says that the mailbox does not exist.
+pub(crate) fn says_nonexistent(error: &str) -> bool {
+    error
+        .split_once(": ")
+        .and_then(|(_, text)| code(text))
+        .is_some_and(|code| code.eq_ignore_ascii_case("NONEXISTENT"))
+}
+
 fn unexpected(line: &[u8]) -> Error {
     let text = String::from_utf8_lossy(&line[..line.len().min(120)]);
     Error::Server {

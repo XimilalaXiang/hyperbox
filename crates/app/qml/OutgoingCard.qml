@@ -29,7 +29,7 @@ Item {
     readonly property real target: copyId >= 0 ? copyId : messageId
     // The preview of the send (view::MessageView), and the copy's view once the thread shows it.
     readonly property var view: record?.preview?.view ?? null
-    readonly property var copy: copyId >= 0 && sends ? sends.messages.find(m => m.id === copyId) ?? null : null
+    readonly property var copy: copyId >= 0 && sends ? sends.messageIn(copyId) : null
 
     readonly property Item card: messageCard
     readonly property Item surface: messageCard.background
@@ -321,7 +321,8 @@ Item {
         MessageDetails {
             readonly property var msg: root.copy ?? root.view
             property var expanded: ({})
-            canViewOriginal: false
+            canViewOriginal: (root.copy?.id ?? 0) > 0
+            onViewOriginalClicked: root.stack.originalRequested(root.copy.id)
             canCopyId: !!msg?.message_id
             function people(label, addresses) {
                 const shown = expanded[label] ? addresses.length : Math.min(addresses.length, 3)

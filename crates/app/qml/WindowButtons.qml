@@ -3,12 +3,12 @@ import QtQuick.Templates as T
 import Hyperbox
 import Hyperbox.Ui
 
-// The window buttons where the app draws them (Platform.appWindowButtons: Windows, with the title
-// bar hidden): minimize, maximize or restore, and close at the window's top-right corner, drawn
-// as Windows 11 draws its own. They sit in the header of the pane at that corner, which keeps
-// their width free (WindowFrame.buttonsRoom). Windows treats the maximize button as its own
-// (`cpp/window_frame.cpp`), so its Snap Layouts flyout opens over it. Main places this at the
-// window's top-right corner.
+// The window buttons where the app draws them (Platform.appWindowButtons: Windows and Linux, with
+// the title bar hidden): minimize, maximize or restore, and close at the window's top-right corner.
+// Windows gets its own caption buttons, Linux the header's icon buttons (`ghost`). They sit in the
+// header of the pane at that corner, which keeps their width free (WindowFrame.buttonsRoom). Windows
+// treats the maximize button as its own (`cpp/window_chrome_windows.cpp`), so its Snap Layouts
+// flyout opens over it. Main places this at the window's top-right corner.
 Item {
     id: root
 
@@ -19,8 +19,15 @@ Item {
     // The top-right island's corner, which the close button's red follows.
     property real cornerRadius: 0
 
+    // Linux: ghost buttons, as the icon buttons beside them (IconButton): a small round box under the
+    // glyph on hover, and no red. Windows: its own caption buttons, with the red close.
+    property bool ghost: Platform.appWindowFrame
     // Windows 11's caption button width; the height is a header row's.
-    readonly property real buttonWidth: 46
+    readonly property real buttonWidth: ghost ? 36 : 46
+    // Ghost buttons: the space after close, which sets it as far from the right edge as from the top.
+    readonly property real endSpace: ghost ? 6 : 0
+    // The width the header below keeps free (WindowFrame.buttonsRoom).
+    readonly property real room: buttonWidth * 3 + endSpace
     readonly property real rowHeight: 48
     // The middle of the header's action row below, from the window's top: the glyphs sit on it,
     // in line with the header's own buttons.
@@ -32,10 +39,11 @@ Item {
     // window's buttons reach the screen's top edge.
     readonly property real buttonTop: maximized ? 0 : Math.max(inset, center - rowHeight / 2)
     readonly property real buttonBottom: Math.max(inset, center - rowHeight / 2) + rowHeight
-    readonly property bool dimmed: !window.active
+    // Windows dims its caption buttons in the background; ghost buttons stay as the header's own.
+    readonly property bool dimmed: !ghost && !window.active
 
     // The item covers the ground beside the top-right island too; the buttons sit in the island.
-    implicitWidth: buttonWidth * 3 + inset
+    implicitWidth: room + inset
     implicitHeight: buttonBottom
 
     // Where Windows answers "maximize button" (its hit test), in the window's coordinates.
@@ -45,13 +53,14 @@ Item {
     onMaximizeAreaChanged: Platform.placeMaximizeButton(maximizeArea.x, maximizeArea.y, maximizeArea.width, maximizeArea.height)
 
     // Windows' caption glyphs (Segoe Fluent Icons on Windows 11, Segoe MDL2 Assets on Windows 10),
-    // the shapes every Windows app shows. Elsewhere (a capture on Linux) the buttons draw them.
+    // the shapes every Windows app shows. Elsewhere (Linux) the buttons draw them.
     readonly property string glyphFont: ["Segoe Fluent Icons", "Segoe MDL2 Assets"].find(f => Qt.fontFamilies().includes(f)) ?? ""
 
     component CaptionButton: T.AbstractButton {
         id: button
-        // The close button turns red on hover, as Windows draws it.
+        // The last button takes the space up to the window's edge. On Windows it turns red on hover.
         property bool close: false
+        readonly property bool red: close && !root.ghost
         property real cornerRadius: 0
         // The glyph's code point in the caption font.
         property string symbol
@@ -59,7 +68,7 @@ Item {
         default property alias drawn: glyphBox.data
 
         y: root.buttonTop
-        width: root.buttonWidth + (close ? root.inset - root.edge : 0)
+        width: root.buttonWidth + (close ? root.endSpace + root.inset - root.edge : 0)
         height: root.buttonBottom - root.buttonTop
         hoverEnabled: true
         focusPolicy: Qt.NoFocus
@@ -67,23 +76,30 @@ Item {
 
         readonly property bool lit: hovered || pressed
         // The header's icon colors (IconButton): muted at rest, full on hover; white on the red.
-        // A window in the background dims them to the disabled color, as Windows dims its own:
-        // they are not text, and the dim shows the state.
-        property color ink: close && lit ? Oklch.color(1, 0, 0)
+        // Dimmed is the disabled color: the glyphs are not text, and the dim shows the state.
+        property color ink: red && lit ? Oklch.color(1, 0, 0)
             : lit ? Theme.fg
             : root.dimmed ? Theme.fgDisabled : Theme.fgMuted
         StateFade on ink { instant: () => button.lit }
 
-        // The hover fills the row, and the corner too while the window is maximized. The fills are
-        // a step stronger than an icon button's: Windows' caption hover is about 6 % of the text
-        // color, and its press is lighter than its hover.
-        background: Rectangle {
-            topRightRadius: button.cornerRadius
-            color: !button.lit ? "transparent"
-                // Windows' own close red, not a theme color: every Windows app shows it.
-                : button.close ? (button.pressed ? Oklch.color(0.58, 0.17, 31) : Oklch.color(0.53, 0.19, 31))
-                : button.pressed ? Theme.surfaceHover : Theme.surfacePressed
-            StateFade on color { instant: () => button.lit }
+        // Windows: the hover fills the row, and the corner too while the window is maximized. The
+        // fills are a step stronger than an icon button's: Windows' caption hover is about 6 % of
+        // the text color, and its press is lighter than its hover.
+        background: Item {
+            Rectangle {
+                x: root.ghost ? Math.round((root.buttonWidth - width) / 2) : 0
+                y: root.ghost ? Math.round(root.center - root.buttonTop - height / 2) : 0
+                width: root.ghost ? Theme.controlSm : parent.width
+                height: root.ghost ? Theme.controlSm : parent.height
+                radius: root.ghost ? Theme.radiusSm : 0
+                topRightRadius: root.ghost ? radius : button.cornerRadius
+                color: !button.lit ? "transparent"
+                    : root.ghost ? (button.pressed ? Theme.surfacePressed : Theme.surfaceHover)
+                    // Windows' own close red, not a theme color: every Windows app shows it.
+                    : button.close ? (button.pressed ? Oklch.color(0.58, 0.17, 31) : Oklch.color(0.53, 0.19, 31))
+                    : button.pressed ? Theme.surfaceHover : Theme.surfacePressed
+                StateFade on color { instant: () => button.lit }
+            }
         }
         contentItem: Item {
             Item {

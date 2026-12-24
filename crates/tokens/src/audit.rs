@@ -39,7 +39,7 @@ pub struct Rule {
 
 /// Contrast rules, text first. `fix` in the System theme moves the lightness of `token` until it
 /// meets them.
-pub const RULES: [Rule; 26] = [
+pub const RULES: [Rule; 30] = [
     Rule {
         token: "fg",
         grounds: &GROUNDS,
@@ -83,6 +83,26 @@ pub const RULES: [Rule; 26] = [
     Rule {
         token: "danger-on-soft",
         grounds: &["danger-soft"],
+        need: AAA,
+    },
+    Rule {
+        token: "code-name",
+        grounds: &GROUNDS,
+        need: AAA,
+    },
+    Rule {
+        token: "code-attr",
+        grounds: &GROUNDS,
+        need: AAA,
+    },
+    Rule {
+        token: "code-value",
+        grounds: &GROUNDS,
+        need: AAA,
+    },
+    Rule {
+        token: "code-mark",
+        grounds: &GROUNDS,
         need: AAA,
     },
     Rule {
@@ -212,6 +232,10 @@ pub const PICKED: [&str; 8] = [
     "acct-5", "acct-6", "acct-7", "acct-8", "acct-9", "acct-10", "acct-11", "acct-12",
 ];
 pub const STATUS: [&str; 3] = ["success", "warning", "danger"];
+/// The colors of raw mail: names, attributes, values and MIME boundaries.
+pub const CODE: [&str; 4] = ["code-name", "code-attr", "code-value", "code-mark"];
+/// ΔE between two raw mail colors, in normal vision.
+pub const CODE_SEPARATION: f64 = 4.0;
 /// ΔE between dots, and between a dot and the accent, in every vision.
 pub const DOT_SEPARATION: f64 = 10.0;
 /// ΔE between a dot and a status color, in normal vision.
@@ -424,6 +448,14 @@ pub fn audit(colors: &ThemeColors) -> Result<Vec<String>, Error> {
             let de = delta_e(p.rgb(a)?, p.rgb(b)?, Vision::Normal);
             if de < STATUS_PAIR_SEPARATION {
                 fails.push(format!("{a} vs {b} ΔE {de:.1} < {STATUS_PAIR_SEPARATION}"));
+            }
+        }
+    }
+    for (i, a) in CODE.iter().enumerate() {
+        for b in &CODE[i + 1..] {
+            let de = delta_e(p.rgb(a)?, p.rgb(b)?, Vision::Normal);
+            if de < CODE_SEPARATION {
+                fails.push(format!("{a} vs {b} ΔE {de:.1} < {CODE_SEPARATION}"));
             }
         }
     }

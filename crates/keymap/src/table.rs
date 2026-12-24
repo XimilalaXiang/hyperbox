@@ -4,7 +4,8 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use crate::key::{Press, Sequence};
-use crate::keymap::{Binding, Clash, Keymap, Refusal};
+use crate::keymap::{Binding, Clash, Keymap, Problem, Refusal};
+use crate::presets::PRESETS;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,13 +28,14 @@ fn presses(text: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// `{ actions: { <id>: { hints, keys, scopes, steps } }, problems }`:
+/// `{ actions: { <id>: { hints, keys, scopes, steps } }, problems, preset, presets }`:
 /// - `hints`: every key as the design writes it, the built-in ones first;
 /// - `keys`: every key with its portable text, its texts for Qt's Shortcut (a key with Enter
 ///   has two: Return and the keypad's Enter), its hint and whether it is built in;
 /// - `steps`: the action takes keys of several steps;
 /// - `problems`: the saved entries left out at the last load, each with the `presses` of its key
-///   (none for a text that is no key) and of its clash's key.
+///   (none for a text that is no key) and of its clash's key;
+/// - `preset`: the id of the preset in use; `presets`: every one, `{ id, name }`.
 pub fn table_json(map: &Keymap) -> String {
     let mut actions = Map::new();
     for def in map.actions() {
@@ -46,8 +48,26 @@ pub fn table_json(map: &Keymap) -> String {
         });
         actions.insert(def.id.to_owned(), entry);
     }
-    let problems: Vec<Value> = map
-        .problems()
+    let presets: Vec<Value> = PRESETS
+        .iter()
+        .map(|p| json!({ "id": p.id, "name": p.name }))
+        .collect();
+    json!({
+        "actions": Value::Object(actions),
+        "problems": problems_value(map.problems()),
+        "preset": map.preset().id,
+        "presets": presets,
+    })
+    .to_string()
+}
+
+/// Saved keys that do not work, as the table's `problems` lists them.
+pub fn problems_json(problems: &[Problem]) -> String {
+    problems_value(problems).to_string()
+}
+
+fn problems_value(problems: &[Problem]) -> Value {
+    problems
         .iter()
         .map(|p| {
             let mut entry = serde_json::to_value(p).expect("problems serialize");
@@ -57,8 +77,7 @@ pub fn table_json(map: &Keymap) -> String {
             }
             entry
         })
-        .collect();
-    json!({ "actions": Value::Object(actions), "problems": problems }).to_string()
+        .collect()
 }
 
 fn clash_json(clash: &Clash) -> Value {
@@ -224,6 +243,7 @@ mod tests {
                 os: Os::Linux,
                 native_menu_bar: false,
             },
+            "",
             r#"[{"action":"mail.star","keys":"G"},{"action":"mail.star","keys":"Ctrl+Nope"}]"#,
         );
         let table: Value = serde_json::from_str(&table_json(&map)).unwrap();
@@ -234,6 +254,51 @@ mod tests {
         assert_eq!(problems[0]["clash"]["presses"], json!(["G", "M"]));
         assert_eq!(problems[1]["presses"], json!([]));
         assert_eq!(problems[1]["clash"], Value::Null);
+    }
+
+    #[test]
+    fn names_the_presets_and_the_chosen_one() {
+        let mut map = linux();
+        let table: Value = serde_json::from_str(&table_json(&map)).unwrap();
+        assert_eq!(table["preset"], "hyperbox");
+        assert_eq!(
+            table["presets"],
+            json!([
+                { "id": "hyperbox", "name": "Hyperbox" },
+                { "id": "superhuman", "name": "Superhuman" },
+                { "id": "gmail", "name": "Gmail" },
+                { "id": "thunderbird", "name": "Thunderbird" },
+            ])
+        );
+        assert_eq!(
+            table["actions"]["compose.popOut"]["hints"][0],
+            "Ctrl Shift Enter"
+        );
+        map.set_preset("superhuman");
+        let table: Value = serde_json::from_str(&table_json(&map)).unwrap();
+        assert_eq!(table["preset"], "superhuman");
+        assert_eq!(
+            table["actions"]["compose.popOut"]["hints"],
+            json!(["Ctrl Shift P"])
+        );
+        assert_eq!(
+            table["actions"]["compose.popOut"]["keys"][0]["builtIn"],
+            true
+        );
+    }
+
+    #[test]
+    fn a_presets_clashes_carry_their_presses() {
+        let mut map = linux();
+        map.add("app.commandPalette", "Ctrl+Shift+P", false)
+            .unwrap();
+        let clashes: Value =
+            serde_json::from_str(&problems_json(&map.preset_clashes("superhuman"))).unwrap();
+        assert_eq!(clashes[0]["action"], "app.commandPalette");
+        assert_eq!(clashes[0]["presses"], json!(["Ctrl Shift P"]));
+        assert_eq!(clashes[0]["clash"]["action"], "compose.popOut");
+        assert_eq!(clashes[0]["clash"]["presses"], json!(["Ctrl Shift P"]));
+        assert_eq!(clashes[0]["aside"], true);
     }
 
     #[test]

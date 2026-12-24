@@ -71,6 +71,9 @@ Item {
         }
     }
     readonly property var shell: workspace.shell
+    readonly property var fastmail: shell.sidebarAccounts.find(a => a.name === "Fastmail")
+    // Fastmail's unread threads before the reader reads one.
+    property int unreadBefore: 0
     readonly property var panel: control(shell, "Compose")?.parent?.parent ?? null
     // A mark in the rail: its name starts its tooltip text ("Fastmail · 2 new").
     function mark(name) {
@@ -103,10 +106,12 @@ Item {
             { key: "", folder: "Work/2026", label: "2026", icon: "folder", count: 4 },
             { key: "", folder: "Travel/2026", label: "2026", icon: "folder", count: 1 },
             { key: "", folder: longParent + "Planning", label: "Planning", icon: "folder", count: 0 },
-            { key: "", folder: longParent + "Delivery", label: "Delivery", icon: "folder", count: 0 }
+            { key: "", folder: longParent + "Delivery", label: "Delivery", icon: "folder", count: 0 },
+            { key: "", folder: "Not counted", label: "Not counted", icon: "folder", count: -1 }
         ]
         property var sampleRows: sample
-        accounts: [{ id: 41, name: "Demo", rows: sampleRows }]
+        property string problem: ""
+        accounts: [{ id: 41, name: "Demo", rows: sampleRows, new: 5, unread: 7, health: problem, healthText: "Offline" }]
         onMailboxActivated: (account, key, path) => {
             test.check(account === 41 && key === "", "single account and folder key")
             selectedFolder = path
@@ -190,16 +195,30 @@ Item {
                   check(test.findBy(single, c => c.text === "2026" && c.unread === true) !== null, "a folder with unread mail is 600")
                   check(test.control(single, "Social").unread === false, "a folder without unread mail is 400")
                   check(test.control(single, "Social").count === 0, "a folder shows no number")
+                  const row = test.findBy(single, c => c.text === "2026" && c.unread === true)
+                  check(row.count === 0, "a folder with unread mail shows no number by default")
+                  // Every unread thread: the numbers come at once, the names keep their weight.
+                  single.countUnread = true
+                  check(row.count === 4 && row.unread, "the folder shows its unread threads, got " + row.count)
+                  check(test.control(single, "Social").count === 0, "a folder without unread mail shows no number")
+                  check(test.control(single, "Not counted").count === 0 && !test.control(single, "Not counted").unread, "a folder that is not counted shows no number")
+                  single.countUnread = false
+                  check(row.count === 0, "new mail again: no number on a folder")
                   test.press(test.control(single, "Planning"))
               } },
             { what: "a nested folder opens", until: () => single.selectedFolder === single.longParent + "Planning",
               then: () => {
                   check(test.control(single, "Planning").current, "the folder is the current row")
-                  single.sampleRows = single.sample.slice(0, 1)
+                  single.sampleRows = [single.sample[0], { key: "inbox", folder: "", label: "Inbox", icon: "inbox", count: 7 }]
               } },
             { what: "sync removes the folders", until: () => !test.control(single, "Planning"),
               then: () => {
                   check(!!test.control(single, "Sent"), "a built-in mailbox stays visible")
+                  // An account problem hides the new mail, which waits for a sync, not the unread threads.
+                  const inboxCounts = () => [false, true].map(on => { single.countUnread = on; return test.control(single, "Inbox").count }).join()
+                  check(inboxCounts() === "5,7", "new mail, then unread threads, got " + inboxCounts())
+                  single.problem = "offline"
+                  check(inboxCounts() === "0,7", "with a problem: the unread threads only, got " + inboxCounts())
                   single.visible = false
                   shell.visible = true
                   shell.go(test.work.id, "spam", "")
@@ -222,7 +241,7 @@ Item {
               until: () => shell.sidebarAccounts.find(a => a.name === "Fastmail").new > 0 && test.control(shell, "Unified Inbox") !== null,
               then: () => {
                   const n = shell.sidebarAccounts.find(a => a.name === "Fastmail").new
-                  check(test.mark("Fastmail").text === "Fastmail · " + n + " new" && test.mark("Fastmail").fresh, "the mark shows the new mail")
+                  check(test.mark("Fastmail").text === "Fastmail · " + n + " new" && test.mark("Fastmail").pill.text === String(n), "the mark shows the new mail")
                   check(test.control(shell, "Unified Inbox").count === shell.newTotal && shell.newTotal >= n, "the Unified Inbox shows the total")
                   check(workspace.rail.mailCount === shell.newTotal, "the Mail button shows the total")
                   check(test.control(shell, "Drafts").count === 0, "Drafts shows no number")
@@ -252,7 +271,32 @@ Item {
                   test.keys(Qt.Key_Tab)
               } },
             // The mailbox list is one Tab stop: Tab leaves it.
-            { what: "Tab leaves the mailbox list", until: () => !(test.window.activeFocusItem instanceof SidebarItem) },
+            { what: "Tab leaves the mailbox list", until: () => !(test.window.activeFocusItem instanceof SidebarItem),
+              then: () => {
+                  check(test.control(shell, "Inbox").count === 0 && !test.mark("Fastmail").pill.visible, "no new mail: no number on the mark")
+                  shell.countUnread = true
+              } },
+            // Settings › Appearance › Sidebar counts: the unread threads show while the Inbox is on screen.
+            { what: "All unread mail shows the unread threads at once", until: () => test.control(shell, "Inbox").count > 0,
+              then: () => {
+                  test.unreadBefore = test.fastmail.unread
+                  check(shell.Window.active && shell.scope === test.fastmail.id, "Fastmail's Inbox is on screen")
+                  check(test.control(shell, "Inbox").count === test.unreadBefore, "the Inbox shows its unread threads")
+                  check(test.mark("Fastmail").pill.text === String(test.unreadBefore) && test.mark("Fastmail").text === "Fastmail · " + test.unreadBefore + " unread", "the mark has its number, got " + test.mark("Fastmail").text)
+                  check(workspace.rail.mailCount === shell.unreadTotal, "the Mail button shows every unread thread")
+                  check(shell.newTotal === 0, "the new mail does not change")
+                  const rows = Array.from({ length: test.list.listView.count }, (_, i) => test.list.listView.itemAtIndex(i))
+                  const row = rows.find(r => r?.unread)
+                  check(!!row, "an unread thread in the list")
+                  test.press(row)
+              } },
+            { what: "reading a thread lowers the number", until: () => test.fastmail.unread === test.unreadBefore - 1,
+              then: () => {
+                  check(test.control(shell, "Inbox").count === test.unreadBefore - 1, "the Inbox's number is one less")
+                  check(workspace.rail.mailCount === shell.unreadTotal, "the Mail button follows")
+                  shell.countUnread = false
+              } },
+            { what: "New mail again", until: () => test.control(shell, "Inbox").count === 0 && !test.mark("Fastmail").pill.visible && workspace.rail.mailCount === 0 },
         ]
     }
 }

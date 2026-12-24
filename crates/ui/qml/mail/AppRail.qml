@@ -15,9 +15,11 @@ T.Pane {
 
     // The app on screen: Calendar, else Mail.
     property bool calendar: false
-    // The Unified Inbox's new mail, on the Mail button.
+    // The Unified Inbox's number, on the Mail button.
     property int mailCount: 0
-    // One mark per account, in sidebar order: [{ tone, name, new, health, healthText }].
+    // The number and the marks count unread threads, not new mail (Sidebar.countUnread).
+    property bool countUnread: false
+    // One mark per account, in sidebar order: [{ tone, name, new, unread, health, healthText }].
     property var accounts: []
     // The account choice: -1 for all accounts, else an index in `accounts`.
     property int scopeIndex: -1
@@ -46,6 +48,10 @@ T.Pane {
     // One account (S8): no account choice; the panel is that account.
     readonly property bool single: accounts.length < 2
 
+    // "Work · 3 new", or "Work · 3 unread"; the name alone for 0.
+    function counted(name, n) {
+        return n > 0 ? (countUnread ? qsTr("%1 · %2 unread") : qsTr("%1 · %2 new")).arg(name).arg(Format.exactCount(n)) : name
+    }
     function reasonOf(button) { return button.visualFocus ? Qt.TabFocusReason : Qt.MouseFocusReason }
     // Gives `item` the focus for `reason`, also when it has the focus already: a key after a click
     // shows the focus ring.
@@ -166,15 +172,60 @@ T.Pane {
         }
     }
 
+    // A button's number: a pill at its top right that pops in (S9) and rolls (S8). It grows over the
+    // button's right edge into the rail's free side, and only then to the left over the icon. `gap`
+    // is the 2 px of chrome around it that lifts it off a mark.
+    component CountPill: Rectangle {
+        id: pill
+        property int count: 0
+        property bool gap: false
+        // Where a one-digit pill starts; the rail has 14 px beside the button for a long one.
+        property real start: 24
+        readonly property alias text: figure.text
+        anchors { top: parent.top; left: parent.left; leftMargin: Math.min(start, parent.width + 14 - width) }
+        implicitWidth: Math.max(16, Math.ceil(figure.implicitWidth) + 8)
+        implicitHeight: 16
+        radius: 8
+        color: Theme.fg
+        visible: false
+        scale: 0
+        Rectangle {
+            visible: pill.gap
+            z: -1
+            anchors { fill: parent; margins: -2 }
+            radius: 10
+            color: Theme.navGround
+        }
+        RollingNumber {
+            id: figure
+            anchors.centerIn: parent
+            value: pill.count
+            style: Theme.text.micro
+            color: Theme.navGround
+        }
+        states: State {
+            name: "shown"
+            when: pill.count > 0
+            PropertyChanges { pill.visible: true; pill.scale: 1 }
+        }
+        transitions: Transition {
+            to: "shown"
+            NumberAnimation { target: pill; property: "scale"; duration: Theme.duration.pop * Theme.motionScale; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easing.enter }
+        }
+    }
+
     // An account's mark: a 28 px disc in its color with its icon, else its first letter
-    // (AccountMark README); new mail is a dot that pops in (S9), a problem its health icon.
+    // (AccountMark README); at its corners its count, or in place of it a problem's health icon.
     component AccountButton: T.Button {
         id: mark
         property int tone: 1
         property string iconPath
         property string letter
         property url avatar
-        property bool fresh: false
+        property int count: 0
+        // The item over the ring that holds the count and the health icon: the ring would cut them.
+        property Item corners
+        readonly property alias pill: pill
         property string health: ""
         property string kbd
         property bool current: false
@@ -231,32 +282,31 @@ T.Pane {
                     text: mark.letter !== "" ? mark.letter : mark.text.charAt(0).toUpperCase()
                 }
             }
-            // New mail: a dot in a ring of the chrome, popped in from scale 0 (duration-pop).
-            Rectangle {
-                visible: mark.health === "" && scale > 0
-                anchors { top: parent.top; right: parent.right; topMargin: 5; rightMargin: 5 }
-                width: 12
-                height: 12
-                radius: 6
-                color: Theme.navGround
-                scale: mark.fresh ? 1 : 0
-                Behavior on scale {
-                    NumberAnimation { duration: Theme.duration.pop * Theme.motionScale; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easing.enter }
+            Item {
+                parent: mark.corners
+                x: mark.x
+                y: mark.y
+                width: mark.width
+                height: mark.height
+                CountPill {
+                    id: pill
+                    anchors.topMargin: -2
+                    count: mark.health === "" ? mark.count : 0
+                    gap: true
                 }
-                Rectangle { anchors.centerIn: parent; width: 8; height: 8; radius: 4; color: Theme.fg }
-            }
-            Rectangle {
-                visible: mark.health !== ""
-                anchors { bottom: parent.bottom; right: parent.right; bottomMargin: 4; rightMargin: 4 }
-                width: 14
-                height: 14
-                radius: 7
-                color: Theme.navGround
-                Icon {
-                    anchors.centerIn: parent
-                    name: mark.health === "offline" ? "wifi-off" : mark.health === "cert" ? "shield-off" : mark.health === "syncing" ? "refresh" : "alert"
-                    size: 10
-                    color: mark.health === "offline" ? Theme.warning : mark.health === "signIn" || mark.health === "cert" ? Theme.danger : Theme.fgMuted
+                Rectangle {
+                    visible: mark.health !== ""
+                    anchors { bottom: parent.bottom; right: parent.right; bottomMargin: 4; rightMargin: 4 }
+                    width: 14
+                    height: 14
+                    radius: 7
+                    color: Theme.navGround
+                    Icon {
+                        anchors.centerIn: parent
+                        name: mark.health === "offline" ? "wifi-off" : mark.health === "cert" ? "shield-off" : mark.health === "syncing" ? "refresh" : "alert"
+                        size: 10
+                        color: mark.health === "offline" ? Theme.warning : mark.health === "signIn" || mark.health === "cert" ? Theme.danger : Theme.fgMuted
+                    }
                 }
             }
         }
@@ -295,7 +345,7 @@ T.Pane {
 
         ColumnLayout {
             id: column
-            anchors { top: parent.top; bottom: parent.bottom; horizontalCenter: parent.horizontalCenter }
+            anchors.fill: parent
             spacing: 4
 
             RailButton {
@@ -303,24 +353,15 @@ T.Pane {
                 objectName: "railMail"
                 // Always on: Mail cancels a Calendar that is still opening.
                 icon.name: "mail"
-                text: root.mailCount > 0 ? qsTr("Mail · %1 new").arg(root.mailCount) : qsTr("Mail")
+                text: root.counted(qsTr("Mail"), root.mailCount)
                 current: !root.calendar
                 onClicked: root.mailRequested(root.reasonOf(this))
-                // The Unified Inbox's new mail: a count that rolls (S8).
-                Rectangle {
-                    visible: root.mailCount > 0
-                    anchors { top: parent.top; right: parent.right; topMargin: 3; rightMargin: 2 }
-                    implicitWidth: Math.max(16, count.implicitWidth + 8)
-                    implicitHeight: 16
-                    radius: 8
-                    color: Theme.fg
-                    RollingNumber {
-                        id: count
-                        anchors.centerIn: parent
-                        value: root.mailCount
-                        style: Theme.text.micro
-                        color: Theme.navGround
-                    }
+                // The Unified Inbox's number.
+                CountPill {
+                    objectName: "railMailCount"
+                    anchors.topMargin: 3
+                    start: 22
+                    count: root.mailCount
                 }
             }
             RailButton {
@@ -360,6 +401,7 @@ T.Pane {
 
                 // The ring around the chosen account glides to it (S2).
                 Rectangle {
+                    objectName: "railRing"
                     // `count` makes the binding read again when the marks are made.
                     readonly property Item target: root.scopeIndex < 0 ? allButton
                         : accountRepeater.count > root.scopeIndex ? accountRepeater.itemAt(root.scopeIndex) : null
@@ -379,6 +421,8 @@ T.Pane {
                     }
                 }
 
+                Item { id: overRing; z: 3; x: marks.x; y: marks.y }
+
                 ColumnLayout {
                     id: marks
                     width: scroll.width
@@ -387,6 +431,7 @@ T.Pane {
                         id: allButton
                         objectName: "railAllAccounts"
                         all: true
+                        corners: overRing
                         enabled: root.contextEnabled
                         text: qsTr("All accounts")
                         current: root.scopeIndex < 0
@@ -403,13 +448,14 @@ T.Pane {
                             iconPath: modelData.iconPath ?? ""
                             avatar: modelData.avatar ?? ""
                             letter: modelData.letter ?? ""
-                            fresh: (modelData.new ?? 0) > 0
+                            readonly property int number: (root.countUnread ? modelData.unread : modelData.new) ?? 0
+                            count: number
+                            corners: overRing
                             health: modelData.health ?? ""
                             current: root.scopeIndex === index
                             // "Work · 3 new", or "Work · Sign-in expired": a problem replaces the count.
                             text: modelData.health ? modelData.name + " · " + modelData.healthText
-                                : modelData.new > 0 ? qsTr("%1 · %2 new").arg(modelData.name).arg(modelData.new)
-                                : modelData.name
+                                : root.counted(modelData.name, number)
                             kbd: index < 9 ? Keymap.hint("workspace.account" + (index + 1)) : ""
                             onClicked: root.scopeRequested(index, root.reasonOf(this))
                         }

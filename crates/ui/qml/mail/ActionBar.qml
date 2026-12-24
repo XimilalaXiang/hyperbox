@@ -23,8 +23,51 @@ T.Popup {
     property real fullWidth: 0
     readonly property string fullKey: Theme.textScale + " " + Theme.fontSans
     onFullKeyChanged: fullWidth = 0
-    function measure() { if (!iconsOnly) fullWidth = bar.implicitWidth }
+    function measure() { if (!iconsOnly && spread === 1) fullWidth = bar.implicitWidth }
     readonly property bool iconsOnly: compact || (parent !== null && fullWidth > parent.width - 2 * Theme.space4)
+    // A pane that opens or closes moves the bar's middle and can change its form: hold() before the
+    // change, glide() after it, and the bar goes there while its labels fold in or out.
+    property real away: 0
+    property bool held: false
+    property bool travelling: false
+    property real heldAt: 0
+    // How far the labels are out: 0 only icons, 1 whole labels.
+    property real spread: iconsOnly ? 0 : 1
+    Behavior on spread {
+        enabled: control.travelling
+        NumberAnimation { duration: Theme.duration.slow * Theme.motionScale; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easing.standard }
+    }
+    // From the pane, not from the bar: Qt puts a popup in its new place after the pane changes.
+    function middle() { return control.parent.mapToItem(null, control.parent.width / 2, 0).x }
+    function hold() {
+        if (!opened) return
+        travel.stop()
+        heldAt = middle() + away
+        held = travelling = true
+    }
+    function glide() {
+        if (!held) return
+        stay()
+        held = false
+        travel.from = away
+        travel.start()
+    }
+    function stay() { away = heldAt - middle() }
+    Connections {
+        target: control.held ? control.parent : null
+        function onXChanged() { control.stay() }
+        function onWidthChanged() { control.stay() }
+    }
+    NumberAnimation {
+        id: travel
+        target: control
+        property: "away"
+        to: 0
+        duration: Theme.duration.slow * Theme.motionScale
+        easing.type: Easing.BezierSpline
+        easing.bezierCurve: Theme.easing.standard
+        onFinished: control.travelling = false
+    }
     // inbox | folder | trash
     property string place: "inbox"
     readonly property bool outside: place === "folder" || place === "trash"
@@ -75,7 +118,7 @@ T.Popup {
         onTriggered: control.moveReasonShown = false
     }
 
-    x: Math.round(((parent ? parent.width : 0) - width) / 2)
+    x: Math.round(((parent ? parent.width : 0) - width) / 2 + away)
     y: (parent ? parent.height : 0) - height - Theme.space6
     implicitWidth: implicitContentWidth
     implicitHeight: implicitContentHeight
@@ -92,7 +135,7 @@ T.Popup {
         onImplicitWidthChanged: Qt.callLater(control.measure)
         implicitHeight: 44
         // .hb-actionbar: height 44px, padding 0 6px 0 14px, gap 2px; compact: padding-left 12px.
-        leftPadding: control.iconsOnly ? 12 : 14
+        leftPadding: 12 + 2 * control.spread
         rightPadding: 6
         topPadding: 0
         bottomPadding: 0
@@ -134,36 +177,45 @@ T.Popup {
             }
 
             Repeater {
-                model: control.iconsOnly ? [] : control.actions
-                delegate: Button {
-                    id: action
+                model: control.spread > 0 ? control.actions : []
+                delegate: Item {
+                    id: slot
                     required property var modelData
-                    variant: "ghost"
-                    size: "sm"
-                    onCard: true
-                    tooltipAbove: true
-                    leading: true
-                    icon.name: modelData.icon
-                    text: modelData.label
-                    kbd: modelData.kbd
-                    enabled: !modelData.blocked
-                    tooltip: modelData.blocked || modelData.tip || ""
-                    tooltipShown: modelData.key === "move" && control.moveReasonShown
-                    Accessible.name: modelData.tip ?? modelData.label
-                    // A label that swaps keeps the width of the longer one.
-                    Layout.preferredWidth: Math.max(implicitWidth, wide.implicitWidth)
+                    // Folded, it has the size of an icon button, and the icon the same place in it.
+                    Layout.preferredWidth: Theme.controlSm + (action.width - Theme.controlSm) * control.spread
+                    implicitHeight: action.height
+                    clip: control.spread < 1
                     Button {
-                        id: wide
-                        visible: false
+                        id: action
+                        readonly property var modelData: slot.modelData
+                        x: ((Theme.controlSm - iconSize) / 2 - leftPadding) * (1 - control.spread)
+                        variant: "ghost"
                         size: "sm"
-                        icon.name: action.icon.name
-                        text: action.modelData.wide ?? ""
+                        onCard: true
+                        tooltipAbove: true
+                        leading: true
+                        icon.name: modelData.icon
+                        text: modelData.label
+                        kbd: modelData.kbd
+                        enabled: !modelData.blocked
+                        tooltip: modelData.blocked || modelData.tip || ""
+                        tooltipShown: modelData.key === "move" && control.moveReasonShown
+                        Accessible.name: modelData.tip ?? modelData.label
+                        // A label that swaps keeps the width of the longer one.
+                        width: Math.max(implicitWidth, wide.implicitWidth)
+                        Button {
+                            id: wide
+                            visible: false
+                            size: "sm"
+                            icon.name: action.icon.name
+                            text: action.modelData.wide ?? ""
+                        }
+                        onClicked: control.trigger(modelData.key)
                     }
-                    onClicked: control.trigger(modelData.key)
                 }
             }
             Repeater {
-                model: control.iconsOnly ? control.actions : []
+                model: control.spread > 0 ? [] : control.actions
                 delegate: IconButton {
                     required property var modelData
                     size: "sm"

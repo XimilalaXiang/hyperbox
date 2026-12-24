@@ -86,6 +86,7 @@ fn seed(value: &Value, version: &str, known: &[String]) -> Result<Seed> {
     Ok(Seed {
         accent: color("accent")?,
         neutral: color("neutral")?,
+        code: None,
         tokens,
     })
 }

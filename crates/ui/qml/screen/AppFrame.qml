@@ -4,6 +4,7 @@ import Hyperbox.Ui
 
 // The window frame of a screen: its panes side by side, left to right, on the canvas. Each pane
 // states its own width rule (Rail: rail-width; ListPane: list-width; ReaderPane: fills the rest).
+// A screen that also puts one pane below another gives every pane its cell (Layout.row, Layout.column).
 //
 //     AppFrame {
 //         Rail {}
@@ -36,9 +37,10 @@ Rectangle {
         color: Theme.island
     }
 
-    RowLayout {
+    GridLayout {
         id: row
         anchors.fill: parent
-        spacing: 0
+        rowSpacing: 0
+        columnSpacing: 0
     }
 }

@@ -14,12 +14,13 @@ import Hyperbox.Ui
 //         selectedAccount: -1; selectedKey: "inbox"
 //         onMailboxActivated: (account, key, folder) => …
 //     }
-// One number per account (notifications.md "Where the count shows"): on its Inbox. Drafts and
-// folders show no number: a folder with unread mail shows its name in weight 600.
+// One number per account (notifications.md "Where the count shows"): the new mail, on its Inbox.
+// Drafts and folders show no number: a folder with unread mail shows its name in weight 600. With
+// `countUnread` the Inbox and each folder show their unread threads.
 T.Pane {
     id: root
 
-    // [{ id, name, tone, address, new, rows, open, health, healthText }]; `rows` as `Mailboxes.json`.
+    // [{ id, name, tone, address, new, unread, rows, open, health, healthText }]; `rows` as `Mailboxes.json`.
     property var accounts: []
     // The selected mailbox: the account (-1 for all accounts), the key (`inbox`, `starred`, `sent`,
     // `drafts`, `outbox`, `scheduled`, `archive`, `spam`, `trash`), or a folder name. The account is also the
@@ -27,7 +28,9 @@ T.Pane {
     property real selectedAccount: -1
     property string selectedKey: "inbox"
     property string selectedFolder: ""
-    // The Unified Inbox's new mail (the total of the accounts'), and the Outbox ({ count, failed,
+    // The numbers count unread threads, not new mail (Settings › Appearance › Sidebar counts).
+    property bool countUnread: false
+    // The Unified Inbox's number (the total of the accounts'), and the Outbox ({ count, failed,
     // scheduled }: `scheduled` counts the mail that waits for its time).
     property int unified: 0
     property var outbox: ({ count: 0, failed: false, scheduled: 0 })
@@ -76,6 +79,12 @@ T.Pane {
             vertical: true
             anchors { top: parent.top; bottom: parent.bottom; right: parent.right }
         }
+    }
+
+    // An Inbox's number. A problem hides the new mail, which then waits for a sync; the unread
+    // threads here stay true.
+    function inboxCount(account) {
+        return countUnread ? account.unread ?? 0 : account.health ? 0 : account.new ?? 0
     }
 
     function isSelected(account, key, folder) {
@@ -143,7 +152,8 @@ T.Pane {
                 required property var modelData
                 icon.name: modelData.icon
                 text: modelData.label
-                count: modelData.key === "inbox" && !group.accountData.health ? group.accountData.new ?? 0 : 0
+                count: modelData.key === "inbox" ? root.inboxCount(group.accountData) : 0
+                countUnread: root.countUnread
                 current: root.isSelected(group.accountData.id, modelData.key, "")
                 onClicked: root.mailboxActivated(group.accountData.id, modelData.key, "")
             }
@@ -172,6 +182,9 @@ T.Pane {
                 depth: Math.min(modelData.depth, 2)
                 leftPadding: folderRows.grouped ? 22 + 24 * depth : [10, 30, 50][depth]
                 unread: modelData.count > 0
+                // A folder that is not counted has -1.
+                count: root.countUnread ? Math.max(0, modelData.count) : 0
+                countUnread: root.countUnread
                 current: root.isSelected(folderRows.accountData.id, "", modelData.folder)
                 onClicked: root.mailboxActivated(folderRows.accountData.id, "", modelData.folder)
             }
@@ -299,6 +312,7 @@ T.Pane {
                         icon.name: modelData.icon
                         text: modelData.label
                         count: modelData.count
+                        countUnread: root.countUnread && modelData.key === "inbox"
                         countDanger: modelData.danger ?? false
                         current: root.isSelected(-1, modelData.key, "")
                         onClicked: root.mailboxActivated(-1, modelData.key, "")

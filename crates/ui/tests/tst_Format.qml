@@ -82,5 +82,16 @@ Item {
             const got = Format.size(bytes)
             check(got === want, "size " + bytes + ": want " + want + ", got " + got)
         }
+
+        // A sidebar's count: exact up to 999, then rounded down, with "+" when it was rounded.
+        const counts = [[0, "0"], [1, "1"], [42, "42"], [100, "100"], [999, "999"],
+                        [1000, "1k"], [1001, "1k+"], [1050, "1k+"], [1100, "1.1k"], [1234, "1.2k+"], [1999, "1.9k+"],
+                        [9999, "9.9k+"], [10000, "10k"], [10500, "10k+"], [14000, "14k"], [14321, "14k+"],
+                        [999999, "999k+"], [1000000, "1M"], [1234567, "1.2M+"], [14321000, "14M+"]]
+        for (const [n, want] of counts) {
+            const got = Format.count(n)
+            check(got === want, "count " + n + ": want " + want + ", got " + got)
+        }
+        check(Format.exactCount(999) === "999" && Format.exactCount(14321) === "14,321", "the exact count, got " + Format.exactCount(14321))
     }
 }

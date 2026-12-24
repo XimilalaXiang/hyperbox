@@ -7,7 +7,7 @@ set -euo pipefail
 appimage=$1
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends libgl1 libegl1 libx11-6 libx11-xcb1 libxcb1 \
-  libfontconfig1 libfreetype6 libasound2t64 libexpat1 libgbm1 libwayland-client0 libxcb-dri3-0 >/dev/null
+  libfontconfig1 libfreetype6 libasound2t64 libexpat1 libgbm1 libwayland-client0 libxcb-dri3-0 binutils >/dev/null
 cd "$(mktemp -d)"
 "$appimage" --appimage-extract >/dev/null
 missing=$(find squashfs-root \( -name '*.so*' -o -path '*/usr/bin/hyperbox' \) -type f \
@@ -19,3 +19,11 @@ for f in UpdateNix sq.version; do
   [ -f "squashfs-root/usr/bin/$f" ] || { echo "missing usr/bin/$f: not packed by vpk"; exit 1; }
 done
 echo "updater: present"
+# What AppImage managers and AppImageUpdate read (docs/release.md).
+info=$(readelf --string-dump=.upd_info "$appimage")
+[[ $info == *"gh-releases-zsync|daedlock|hyperbox|latest|Hyperbox-*-linux-$(uname -m).AppImage.zsync"* ]] \
+  || { echo "no update information in the AppImage's runtime"; exit 1; }
+version=$(basename "$appimage" | cut -d- -f2)
+grep -qx "X-AppImage-Version=$version" squashfs-root/*.desktop \
+  || { echo "the desktop file does not name version $version"; exit 1; }
+echo "update information: present"

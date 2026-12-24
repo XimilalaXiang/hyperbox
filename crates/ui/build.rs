@@ -58,11 +58,13 @@ fn main() {
             .cpp_files(["cpp/calendargridlines.h", "cpp/calendargridlines.cpp"])
             .cpp_files(["cpp/fontcatalog.h", "cpp/fontcatalog.cpp"])
             .cpp_files(["cpp/gestures.h", "cpp/gestures.cpp"])
+            .cpp_files(["cpp/graphics.h", "cpp/graphics.cpp"])
             .cpp_files(["cpp/gesturesink.h", "cpp/gesturesink.cpp"])
             .cpp_files(["cpp/keylabel.h", "cpp/keylabel.cpp"])
             .cpp_files(["cpp/relativetime.h", "cpp/relativetime.cpp"])
             .cpp_files(["cpp/richtextformatter.h", "cpp/richtextformatter.cpp"])
             .cpp_files(["cpp/wheelsource.h", "cpp/wheelsource.cpp"])
+            .cpp_files(["cpp/windowcorners.h", "cpp/windowcorners.cpp"])
             .cpp_files(["cpp/windowexposure.h", "cpp/windowexposure.cpp"])
             .cc_builder(|cc| {
                 // Avoid a temporary assembly file for each generated QML source.
@@ -116,7 +118,10 @@ fn compiled_shaders() -> QResource {
         // mtime on `dst` (an rcc input) made cargo rerun this script, and rebuild hyperbox-ui and
         // the app, on every build.
         let fresh = out.join(format!("{name}.qsb.new"));
+        // A material's vertex shader needs the variant that the scene graph batches with.
+        let batchable = src.extension().is_some_and(|ext| ext == "vert");
         let status = Command::new(&qsb)
+            .args(batchable.then_some("-b"))
             .args([
                 "--glsl",
                 "100 es,120,150",

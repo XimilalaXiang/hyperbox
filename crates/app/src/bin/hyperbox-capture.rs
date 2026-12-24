@@ -27,7 +27,10 @@ fn main() {
         let platform =
             std::env::var("HYPERBOX_CAPTURE_PLATFORM").unwrap_or_else(|_| "offscreen".into());
         hyperbox::platform::set_qt_env("QT_QPA_PLATFORM", platform);
-        hyperbox::platform::set_qt_env("QT_QUICK_BACKEND", "rhi");
+        // `HYPERBOX_CAPTURE_BACKEND=software` draws with the processor, as the app does where the
+        // graphics do not start.
+        let backend = std::env::var("HYPERBOX_CAPTURE_BACKEND").unwrap_or_else(|_| "rhi".into());
+        hyperbox::platform::set_qt_env("QT_QUICK_BACKEND", backend);
         if let Some(backend) = hyperbox::platform::current().capture_rhi_backend() {
             hyperbox::platform::set_qt_env("QSG_RHI_BACKEND", backend);
         }

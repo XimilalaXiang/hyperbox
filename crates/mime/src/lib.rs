@@ -8,6 +8,8 @@
 //! - [`build`]: a [`Draft`] into RFC 5322 bytes for the Outbox.
 //! - [`invitation`] and [`authentication`]: the iMIP part of a received mail and the sender
 //!   that the receiving server vouches for.
+//! - [`Original`]: a message as its bytes are, for people: the lines of its source with what each
+//!   part of a line is, its MIME tree, the checks of the receiving server and the delivery path.
 //!
 //! Bad input never panics: [`parse`] returns [`Error::Parse`] when nothing is readable, and
 //! reads as much as it can from broken MIME.
@@ -22,12 +24,14 @@ mod build;
 mod flowed;
 pub mod headers;
 mod imip;
+pub mod original;
 mod parse;
 mod snippet;
 
 pub use automated::{automated, automated_header, list_post};
 pub use build::{build, is_address};
 pub use imip::{Authentication, Invitation, authentication, invitation};
+pub use original::Original;
 pub use parse::{ContentPart, content_parts, parse, parse_draft, part};
 pub use snippet::{decode_entities, snippet};
 

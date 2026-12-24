@@ -22,6 +22,7 @@ ColumnLayout {
     // busy: when the older mail loads by itself (Unix ms).
     property real retryAt: 0
     property string density: "compact"
+    property bool wide: false
     signal retryClicked()
     signal signInClicked()
 
@@ -60,6 +61,7 @@ ColumnLayout {
             active: root.loading
             rows: 3
             density: root.density
+            wide: root.wide
             Accessible.name: qsTr("Loading older mail")
         }
     }

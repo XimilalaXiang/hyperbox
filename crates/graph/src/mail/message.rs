@@ -39,7 +39,7 @@ const MAX_COPIED: usize = 32;
 const MAX_VALUE: usize = 998;
 
 /// One message of a delta page, as Graph sends it. Every field but `id` can be missing or
-/// `null`.
+/// `null` (see [`Message::is_whole`]).
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Message {
@@ -111,6 +111,19 @@ struct Flag {
 }
 
 impl Message {
+    /// Whether the entry holds the whole message, and not only what changed. Every message has
+    /// a value in these fields, also a draft with no sender or subject.
+    pub(crate) fn is_whole(&self) -> bool {
+        self.parent_folder_id.is_some()
+            && self.conversation_id.is_some()
+            && self.received_date_time.is_some()
+            && self.is_read.is_some()
+            && self.is_draft.is_some()
+            && self.flag.is_some()
+            && self.to_recipients.is_some()
+            && self.body_preview.is_some()
+    }
+
     /// The server's received time in Unix seconds.
     pub(crate) fn received(&self) -> Option<i64> {
         time(self.received_date_time.as_deref())

@@ -4,6 +4,7 @@ Date: 2026-11-10. Status: accepted.
 
 ## Decision
 - All UI renders on the GPU through Qt's RHI (OpenGL on Linux by default), with the threaded render loop. No software rendering, and no `layer.enabled` or `ShaderEffectSource` on items that appear in lists.
+  - Exception: when Qt cannot start the graphics, Hyperbox starts again and draws with the processor (`crates/app/src/graphics.rs`), which draws no shader. A part whose content goes through a shader draws it without one when `Graphics.shaders` is false: `layer.enabled: Graphics.shaders`. Shadows and transitions are left out.
 - Animations run at the display refresh rate. Use render-thread animators (`OpacityAnimator`, `ScaleAnimator`, `XAnimator`, `YAnimator`, `RotationAnimator`) for overlays, transforms and fades. Use property animations only for values that animators cannot drive (height, color).
 - Shadows are drawn the way the CSS tokens define them, by `Surface.qml` in `Hyperbox.Ui`:
   - each blur layer is a `BoxShadow` `ShaderEffect`: an exact Gaussian of a rounded rectangle (sigma = blur / 2, like Chrome), one quad per layer;

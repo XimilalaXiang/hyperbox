@@ -5,10 +5,22 @@
   "author": "Dracula Theme",
   "dark": {
     "accent": "oklch(0.7420 0.1485 301.9)",
-    "neutral": "oklch(0.2882 0.0221 277.5)"
+    "neutral": "oklch(0.2882 0.0221 277.5)",
+    "code": {
+      "name": "#ff79c6",
+      "attr": "#50fa7b",
+      "value": "#f1fa8c",
+      "mark": "#bd93f9"
+    }
   },
   "light": {
     "accent": "oklch(0.5091 0.1878 287.1)",
-    "neutral": "oklch(0.9869 0.0214 95.3)"
+    "neutral": "oklch(0.9869 0.0214 95.3)",
+    "code": {
+      "name": "#a3144d",
+      "attr": "#14710a",
+      "value": "#846e15",
+      "mark": "#644ac9"
+    }
   }
 }

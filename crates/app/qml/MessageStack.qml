@@ -57,6 +57,8 @@ ColumnLayout {
     function showSender(anchor, message) { senderPopup.show(anchor, message) }
     // Cards and HTML show without motion (a compact window: the page push is the motion).
     property bool instantMotion: false
+    // One file tile per row: a compact window, or a reader window (ReaderWindow) as narrow.
+    property bool narrowFiles: Window.width < Theme.widthMedium
     // Remote images wait until the user allows them. Off by default (owner decision 2026-11-11);
     // Settings › Accounts sets it.
     property bool blockRemoteImages: false
@@ -99,6 +101,29 @@ ColumnLayout {
         canForward: true
         quoteMissing: root.offline && root.messageOf(root.replyMessage)?.loading === true
         forwardOffline: root.forwardBlocked(root.replyMessage) !== ""
+        below: root.replyMessage < 0 || !root.flickable ? 0
+            : root.replyTop + height - root.flickable.contentY - root.flickable.height
+    }
+    // The box's place on the reader's page. mapToItem is not tracked: this follows each item the box
+    // is in.
+    readonly property real replyTop: {
+        let y = 0
+        for (let item = replyMessage < 0 ? null : replyEditor; item && item !== flickable?.contentItem; item = item.parent) y += item.y
+        return y
+    }
+    // The page follows the caret of the reply, above the row with Send: 12 px around its line.
+    function showCaret() {
+        const editor = replyEditor.editor
+        if (!editor.activeFocus || revealMotion.running || revealFollow.running) return
+        const line = editor.mapToItem(flickable.contentItem, editor.cursorRectangle)
+        const over = line.y - 12 - flickable.contentY
+        const under = line.y + line.height + 12 - (flickable.contentY + flickable.height - replyEditor.foot.height)
+        if (under > 0) flickable.contentY += Math.min(under, over)
+        else if (over < 0) flickable.contentY = Math.max(flickable.originY, flickable.contentY + over)
+    }
+    Connections {
+        target: root.replyEditor.editor
+        function onCursorRectangleChanged() { Qt.callLater(root.showCaret) }
     }
     // Forward needs the body and its files (old-mail.md Part 2): offline without the body, it
     // waits for the network. The reason, or "" when Forward works.
@@ -197,7 +222,9 @@ ColumnLayout {
         const fold = replyEditor.quoteFold
         if (fold.visible) {
             const foldBottom = bottom - replyEditor.height + fold.mapToItem(replyEditor, 0, fold.height).y + 12
-            if (foldBottom > target + f.height) target = Math.min(bottom - f.height, foldBottom - f.height)
+            // The row with Send lies over the box's part at the reader's bottom.
+            const covered = replyEditor.foot.height
+            if (foldBottom + covered > target + f.height) target = Math.min(bottom - f.height, foldBottom + covered - f.height)
         }
         return target
     }
@@ -223,6 +250,8 @@ ColumnLayout {
         easing.type: Easing.BezierSpline
         easing.bezierCurve: Theme.easing.standard
     }
+    // "View original" of a message (AppShell.openOriginal).
+    signal originalRequested(real message)
     // `page`: from a right-click in a mail page, its part of the menu (HtmlBody.contextRequested).
     signal messageMenuRequested(var message, Item anchor, real x, real y, bool keyboard, var page)
     signal composeRequested(string kind, real message)
@@ -266,6 +295,12 @@ ColumnLayout {
             root.detailsKeyUsed()
             root.toggleDetails(root.contextId())
         }
+    }
+    KeyAction {
+        action: "mail.viewOriginal"
+        enabled: root.visible && !root.menusOpen && !senderPopup.visible && root.contextId() > 0
+                 && root.Window.activeFocusItem?.cursorPosition === undefined
+        onActivated: root.originalRequested(root.contextId())
     }
     // The cards closed last keep their page, so a close and a reopen keep the selection and the
     // loaded images. Only the last three stay: a page holds its layout and its images.
@@ -772,6 +807,8 @@ ColumnLayout {
         else if (top + item.height > f.contentY + f.height) f.contentY = top + item.height - f.height + 12
     }
 
+    // Each card is a block of the pane (ReaderPane.places).
+    readonly property bool holdsBlocks: true
     // The card of the newest message, which an opened thread shows (ReaderPane.anchor).
     property Item newestCard: null
     // The card, fold or row (in a fold's block) at `y` of the flickable's content, or the first
@@ -914,7 +951,7 @@ ColumnLayout {
             starred: message?.starred ?? false
             snippet: message ? message.snippet : ""
             attachments: message ? message.attachments.map(a => messageAttachments.tileOf(messageId, a)) : []
-            narrowFiles: root.Window.width < Theme.widthMedium
+            narrowFiles: root.narrowFiles
             readonly property bool imagesBlocked: !!message && message.html && message.remote_content && !images
             // The invitation card over the body, and the blocked images banner.
             notice: message && !message.loading ? notices : imagesBlocked ? imagesNotice : null
@@ -972,7 +1009,9 @@ ColumnLayout {
                     id: info
                     readonly property var msg: card.message
                     property var expanded: ({})
-                    canViewOriginal: false
+                    // A message on its way has no bytes on the server yet.
+                    canViewOriginal: card.messageId > 0
+                    onViewOriginalClicked: root.originalRequested(card.messageId)
                     canCopyId: !!msg?.message_id
                     function people(label, addresses) {
                         const shown = expanded[label] ? addresses.length : Math.min(addresses.length, 3)
@@ -1115,6 +1154,18 @@ ColumnLayout {
                 foldSenders = senders
             }
             onHiddenChanged: describe()
+            // What the fold and the rows that show in the reader have at their end (ReaderPane.places).
+            function trails() {
+                const list = fold.visible ? fold.trails() : []
+                for (let i = 0; i < blockItems.count; i++) {
+                    const block = blockItems.itemAt(i)
+                    for (const row of block.shownRows()) {
+                        const top = row.mapToItem(group, 0, 0).y
+                        for (const t of row.trails()) list.push({ item: t.item, x: t.x, y: top + t.y, height: t.height })
+                    }
+                }
+                return list
+            }
             // The row at `y` of the group, or the group (its fold).
             function rowAt(y) {
                 for (let i = 0; i < blockItems.count; i++) {
@@ -1299,6 +1350,11 @@ ColumnLayout {
                     }
                     readonly property int shownFrom: span[0]
                     readonly property int shownTo: span[1]
+                    function shownRows() {
+                        const list = []
+                        for (let i = shownFrom; i < Math.min(shownTo, rowItems.count); i++) list.push(rowItems.itemAt(i))
+                        return list
+                    }
                     readonly property int nearFrom: span[2]
                     readonly property int nearTo: span[3]
                     // The rows that can show in the reader are made at once; the rest over the next

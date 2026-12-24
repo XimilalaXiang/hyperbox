@@ -56,6 +56,35 @@ fn request(launch: Launch, platform_data: &HashMap<String, OwnedValue>) -> Reque
     Request { launch, token }
 }
 
+/// Asks the session bus to read its service files again (`org.freedesktop.DBus.ReloadConfig`).
+/// `dbus-broker` does not watch `~/.local/share/dbus-1/services` for new or changed files, so a
+/// newly written service file stays unactivatable until the bus reloads or the next login.
+pub fn reload_service_files() -> zbus::Result<()> {
+    super::portal::block_on(async {
+        let bus = zbus::connection::Builder::session()?;
+        reload_on(bus).await
+    })
+}
+
+/// [`reload_service_files`] on the bus of `bus` (a test's private bus).
+async fn reload_on(bus: zbus::connection::Builder<'_>) -> zbus::Result<()> {
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        let connection = bus.build().await?;
+        zbus::fdo::DBusProxy::new(&connection)
+            .await?
+            .reload_config()
+            .await?;
+        Ok(())
+    })
+    .await
+    .map_err(|_| {
+        zbus::Error::from(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "D-Bus ReloadConfig timed out",
+        ))
+    })?
+}
+
 /// Serves launches on the session bus. Returns the connection, which must stay alive, or `None`
 /// when another process already owns the name (another Hyperbox profile); that process then gets
 /// the launches.
@@ -172,10 +201,16 @@ mod tests {
 
     impl Bus {
         fn start() -> Self {
+            Self::start_with_config(std::path::Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../tools/dbus/session.conf"
+            )))
+        }
+
+        fn start_with_config(config: &std::path::Path) -> Self {
             use std::io::BufRead;
-            let config = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/dbus/session.conf");
             let mut daemon = std::process::Command::new("dbus-daemon")
-                .arg(format!("--config-file={config}"))
+                .arg(format!("--config-file={}", config.display()))
                 .args(["--nofork", "--print-address=1"])
                 .stdout(std::process::Stdio::piped())
                 .spawn()
@@ -260,5 +295,43 @@ mod tests {
                 token: String::new()
             }
         );
+    }
+
+    #[tokio::test]
+    async fn reloading_service_files_makes_a_new_service_activatable() {
+        let dir = tempfile::tempdir().unwrap();
+        let services = dir.path().join("services");
+        std::fs::create_dir_all(&services).unwrap();
+        let base = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tools/dbus/session.conf"
+        ))
+        .unwrap();
+        let config = dir.path().join("session.conf");
+        std::fs::write(
+            &config,
+            base.replace(
+                "</busconfig>",
+                &format!(
+                    "  <servicedir>{}</servicedir>\n</busconfig>",
+                    services.display()
+                ),
+            ),
+        )
+        .unwrap();
+        let bus = Bus::start_with_config(&config);
+        let client = bus.builder().build().await.unwrap();
+        let dbus = zbus::fdo::DBusProxy::new(&client).await.unwrap();
+        let has_app =
+            |names: &[zbus::names::OwnedBusName]| names.iter().any(|name| name.as_str() == APP_ID);
+        assert!(!has_app(&dbus.list_activatable_names().await.unwrap()));
+
+        std::fs::write(
+            services.join(format!("{APP_ID}.service")),
+            format!("[D-BUS Service]\nName={APP_ID}\nExec=/bin/true\n"),
+        )
+        .unwrap();
+        reload_on(bus.builder()).await.unwrap();
+        assert!(has_app(&dbus.list_activatable_names().await.unwrap()));
     }
 }

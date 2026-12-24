@@ -5,10 +5,22 @@
   "author": "Ethan Schoonover",
   "dark": {
     "accent": "oklch(0.6149 0.1394 244.9)",
-    "neutral": "oklch(0.2673 0.0486 219.8)"
+    "neutral": "oklch(0.2673 0.0486 219.8)",
+    "code": {
+      "name": "#268bd2",
+      "attr": "#b58900",
+      "value": "#2aa198",
+      "mark": "#6c71c4"
+    }
   },
   "light": {
     "accent": "oklch(0.6149 0.1394 244.9)",
-    "neutral": "oklch(0.9735 0.0261 90.1)"
+    "neutral": "oklch(0.9735 0.0261 90.1)",
+    "code": {
+      "name": "#268bd2",
+      "attr": "#b58900",
+      "value": "#2aa198",
+      "mark": "#6c71c4"
+    }
   }
 }

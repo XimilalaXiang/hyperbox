@@ -176,9 +176,18 @@ Item {
     }
     // A message of the thread (view::MessageView) that is the server copy of such a draft.
     function coversDraft(m) { return m.draft === true && !!m.draft_key && shownDraftKeys.includes(m.draft_key) }
+    // The same for a thread in a window of its own, which has no draft line or box: only a draft
+    // that a composer holds now is not shown there.
+    function holdsDraft(m) {
+        return m.draft === true && !!m.draft_key
+            && [replyState, sheetState].concat(windows.map(w => w.state)).some(s => !!s?.draftId && String(s.draftId) === m.draft_key)
+    }
     // A draft card's Edit draft: its local draft, else the server draft (imported as a local one).
-    function editDraftMessage(m) {
-        if (savedDraft(m.draft_key)) resumeDraft(m.draft_key)
+    // `inWindow`: the card is in a thread's own window, and the draft opens in a window too.
+    function editDraftMessage(m, inWindow = false) {
+        const saved = savedDraft(m.draft_key)
+        if (inWindow) awaiting = saved ? { draftId: saved.id, inWindow } : { serverMessage: m.id, inWindow }
+        if (saved) resumeDraft(saved.id)
         else Composer.openServerDraft(m.id)
     }
     // A draft card's Discard: it opens the draft out of sight and discards it, with the toast's
@@ -274,6 +283,8 @@ Item {
         return version
     }
     property var showDraftThread: null
+    // Shows the reader when only the list shows.
+    property var showOpenThread: null
     property var openingReply: null
     function resumeDraft(id) {
         openingReply = null
@@ -282,10 +293,12 @@ Item {
         if (win) raiseWindow(win)
         else Composer.openDraft(id)
     }
-    function openSaved(state) {
+    // `beside`: in a window of its own; the main window keeps its place.
+    function openSaved(state, beside = false) {
         // A draft that answered your own message on its way answers its copy once that is known.
         if (state.message < -1) state = Object.assign({}, state, { message: sends.resolve(state.message) })
-        if (isReply(state.kind) && state.thread > 0 && state.message !== message
+        if (beside) state = Object.assign({}, state, { inWindow: true })
+        else if (isReply(state.kind) && state.thread > 0 && state.message !== message
                 && showDraftThread && showDraftThread(state.account, state.thread)) {
             openingReply = state
             replyLoadDeadline.restart()
@@ -507,13 +520,13 @@ Item {
     }
     // Forward as attachment: a new message with `msg` as its .eml file, as the server keeps it
     // (Composer.attachMessage). It needs the server, so offline it says so and opens nothing.
-    function forwardAsAttachment(msg) {
+    function forwardAsAttachment(msg, inWindow = false) {
         if (msg < 0) return
         if (offline) {
             notify(qsTr("Connect to the internet to forward this message as an attachment"))
             return
         }
-        awaiting = { kind: "new", attachedMessage: msg }
+        awaiting = { kind: "new", attachedMessage: msg, inWindow }
         Composer.attachMessage(msg)
     }
     function forward() {
@@ -723,6 +736,42 @@ Item {
         awaiting = { kind: kind, message: msg, address: address, link: link, selection: selection }
         Composer.start(kind, msg)
     }
+    // As open(), from a thread in a window of its own (ReaderWindow): the composition opens in a
+    // window too, and the main window and its thread stay as they are. `origin`: that thread and
+    // its Account's address. One draft per Message, as in the reader: one that the main window
+    // holds moves to a window.
+    function openBeside(origin, kind, msg, address = "", link = null, selection = "") {
+        if (kind === "new") {
+            Analytics.count("compose", link ? "link" : "message_card")
+        } else {
+            const host = hostWhere(s => s.kind !== "new" && s.message === msg)
+            if (host) {
+                if (sends.submitting(stateOf(host).key)) return
+                if (windows.includes(host)) {
+                    raiseWindow(host)
+                } else {
+                    switchMode(host, kind)
+                    popOut(host)
+                }
+                return
+            }
+            const writing = closedReply?.message === msg ? closedReply
+                : Object.values(writes).find(w => !w.remove && w.state.kind !== "new" && w.state.message === msg)?.state
+            if (writing) {
+                if (writing === closedReply) closedReply = null
+                openWindow(withReplyMode(writing, kind))
+                return
+            }
+            const saved = drafts.find(d => d.message === msg && d.kind !== "new")
+            if (saved) {
+                awaiting = { draftId: saved.id, kind, inWindow: true }
+                resumeDraft(saved.id)
+                return
+            }
+        }
+        awaiting = { kind, message: msg, address, link, selection, origin }
+        Composer.start(kind, msg)
+    }
     // A reply from the reader (R, Shift R, Reply, Reply all, Reply to list): with text selected
     // in the message it answers, as Apple Mail does, the quote is that text only. `selectionOf(id,
     // done)` gives the message's selection to `done` ("" for none); without it, no selection.
@@ -751,6 +800,7 @@ Item {
             return
         }
         if (state.account >= 0 && state.kind !== "new" && inThread(state.message) && !sheet.visible && !inSheet) {
+            if (showOpenThread) showOpenThread()
             if (replyState) closeReply(false)
             closedReply = null
             hydrating = true
@@ -2001,26 +2051,20 @@ Item {
 
         function onDraftOpened(json) {
             let state = JSON.parse(json)
-            // Discard on a draft card of a server draft: the draft that it opened.
-            if (flow.awaiting?.serverMessage !== undefined) {
+            // A server draft's card, or a saved draft's line or card.
+            const asked = flow.awaiting?.serverMessage !== undefined || flow.awaiting?.draftId === state.draftId ? flow.awaiting : null
+            if (asked) {
                 flow.awaiting = null
-                flow.discard(state)
-                return
-            }
-            if (flow.awaiting?.draftId === state.draftId) {
-                const discard = flow.awaiting.discard
-                state = flow.withReplyMode(state, flow.awaiting.kind)
-                flow.awaiting = null
-                // Discard on a saved draft's line.
-                if (discard) {
+                if (asked.kind) state = flow.withReplyMode(state, asked.kind)
+                if (asked.discard) {
                     flow.discard(state)
                     return
                 }
             }
-            flow.openSaved(state)
+            flow.openSaved(state, asked?.inWindow === true)
         }
         function onDraftOpenFailed(text) {
-            if (flow.awaiting?.serverMessage !== undefined || flow.awaiting?.discard) flow.awaiting = null
+            if (flow.awaiting?.serverMessage !== undefined || flow.awaiting?.discard || flow.awaiting?.inWindow) flow.awaiting = null
             flow.notify(text)
         }
         // A stored image of a composition, as a file the editor shows (showInline).
@@ -2128,6 +2172,7 @@ Item {
         }
         function onMessageAttached(message, json, error) {
             if (flow.awaiting?.attachedMessage !== message) return
+            const inWindow = flow.awaiting.inWindow
             flow.awaiting = null
             if (error) {
                 flow.notify(error)
@@ -2139,7 +2184,7 @@ Item {
                 key: flow.nextKey++, draftId: Composer.newDraftId(), thread: -1, kind: "new", message: -1,
                 account: a.account, from: a.from, forwardedMessage: message,
                 replies: { reply: [], replyAll: [] }, recipients: [], subject: a.subject, text: "",
-                plain: flow.plainByDefault(), attachments: [file], nextFilePos: 1
+                plain: flow.plainByDefault(), attachments: [file], nextFilePos: 1, inWindow
             })
         }
         function onStarted(json) {
@@ -2150,6 +2195,7 @@ Item {
             const link = flow.awaiting.link
             const moving = flow.awaiting.moveFrom
             const selection = flow.awaiting.selection ?? ""
+            const origin = flow.awaiting.origin ?? null
             flow.awaiting = null
             if (moving) {
                 if (flow.replyState?.draftId === moving.draftId) flow.moveReply(flow.moved(flow.replyFields(false), s), moving)
@@ -2159,12 +2205,12 @@ Item {
             // Account; a new message from the address used last. A reply or a forward is from the
             // address the original was sent to (`s.from`) when it is of that Account.
             const from = s.kind === "new" ? flow.senderAt(settings.lastFrom) ?? flow.accountAt(settings.lastFrom)
-                : flow.accountAt(flow.threadAccount)
+                : flow.accountAt(origin ? origin.account : flow.threadAccount)
             const accountId = s.account >= 0 ? s.account : from ? (from.account ?? from.id) : -1
             const original = flow.senders.find(x => x.account === accountId && flow.sameAddress(x.address, s.from))
             const draftId = Composer.newDraftId()
             flow.show({
-                key: flow.nextKey++, draftId, thread: s.kind === "new" ? -1 : flow.threadId, kind: s.kind, message: s.message, address: address,
+                key: flow.nextKey++, draftId, thread: s.kind === "new" ? -1 : origin ? origin.thread : flow.threadId, kind: s.kind, message: s.message, address: address,
                 account: accountId,
                 from: s.kind === "new" ? (from?.address ?? "") : (original?.address ?? ""),
                 replies: { reply: s.reply, replyAll: s.replyAll, replyList: s.replyList },
@@ -2173,7 +2219,7 @@ Item {
                     : s.kind === "replyList" ? s.replyList : s.kind === "forward" ? [] : s.reply).concat(link ? flow.linkRecipients(link) : []),
                 ccShown: !!link?.cc, bccShown: !!link?.bcc,
                 subject: link?.subject || s.subject, text: link?.body ?? "", plain: flow.plainByDefault(),
-                inBcc: s.inBcc
+                inBcc: s.inBcc, inWindow: origin !== null
             })
             // Text selected in the reader: the reply quotes only it, in its text.
             if (selection && flow.isReply(s.kind)) {

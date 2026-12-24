@@ -51,7 +51,7 @@ Item {
                   check(empty && empty.title === "No mail here yet" && empty.body === "Mail shows up here when Gmail answers.",
                       "the list says no mail is here yet")
                   check(!test.list.showsSkeleton, "no skeleton while nothing downloads")
-                  const reader = shell.pickPane.children[0]
+                  const reader = Array.from(shell.pickPane.children).find(c => c.title !== undefined)
                   check(shell.pickPane.visible && !shell.readerPane.visible && reader.title === "Waiting for Gmail",
                       "the reader says it waits for Gmail")
                   // The wait ends (the demo's 60 s, shortened).

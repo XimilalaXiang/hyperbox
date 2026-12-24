@@ -119,7 +119,17 @@ Item {
               then: () => key(Qt.Key_Escape) },
             { what: "Esc closes the overlay", until: () => !shell.sidebarOverlay.visible,
               then: () => main.width = 600 },
-            { what: "compact at 600 px keeps the open thread on the reader page",
+            { what: "compact at 600 px shows the list: nobody opened the thread",
+              until: () => shell.widthClass === "compact" && shell.page === 1,
+              then: () => {
+                  onlyPage(1)
+                  main.width = 1000
+              } },
+            { what: "medium again", until: () => shell.widthClass === "medium" && list.visible && reader.visible && !!row(0),
+              then: () => click(row(0)) },
+            { what: "the person opened the thread", until: () => shell.chosenThread === test.opened,
+              then: () => main.width = 600 },
+            { what: "compact at 600 px then keeps the open thread on the reader page",
               until: () => shell.widthClass === "compact" && shell.page === 2,
               then: () => {
                   onlyPage(2)

@@ -54,6 +54,9 @@ mkdir -p "$out"
 # folder, and Setup.exe's question for a missing runtime closed itself after 5 minutes as a
 # Cancel, with no message (a person saw a blank box go away, and nothing was installed). The
 # pack ID and the channels name the packages and the updater's folders: never change them.
+# --aumid is the app ID that the app gives its process (crates/app/src/platform/windows.rs).
+# Without it, vpk writes velopack.Hyperbox to the shortcuts, also to a taskbar pin at each
+# update, and the taskbar shows the running app as a second icon beside its pin.
 if [ -n "${PREVIOUS_RELEASES:-}" ]; then
   vpk "[win]" download github --repoUrl "$PREVIOUS_RELEASES" --channel "$channel" \
     --outputDir "$out" || echo "no earlier release in $PREVIOUS_RELEASES: no delta package"

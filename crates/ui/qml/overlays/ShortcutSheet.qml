@@ -20,6 +20,7 @@ T.Popup {
             [qsTr("Next / previous"), control.pair("workspace.next", "workspace.previous")], [qsTr("Open / back"), Keymap.hint("mail.open") + " Esc"],
             [qsTr("Search"), Keymap.hint("workspace.search")], [qsTr("Command palette"), Keymap.hint("app.commandPalette")],
             [qsTr("Expand or collapse the sidebar"), Keymap.hint("workspace.toggleSidebar")], [qsTr("Go to account 1–9"), control.accounts()],
+            [qsTr("Open or close the pane"), Keymap.hint("mail.togglePane")], [qsTr("Full view"), Keymap.hint("mail.toggleFullView")],
             [qsTr("Move focus: sidebar, list, reader, toast"), Keymap.hint("app.focusNext")], [qsTr("Go to Unified Inbox"), Keymap.hint("mail.goInbox")],
             [qsTr("Go to Starred"), Keymap.hint("mail.goStarred")], [qsTr("Go to Sent"), Keymap.hint("mail.goSent")], [qsTr("Go to Drafts"), Keymap.hint("mail.goDrafts")],
             [qsTr("Go to Archive"), Keymap.hint("mail.goArchive")]] },
@@ -27,7 +28,8 @@ T.Popup {
             [qsTr("Archive"), Keymap.hint("mail.archive")], [qsTr("Move to folder"), Keymap.hint("mail.move")], [qsTr("Star"), Keymap.hint("mail.star")],
             [qsTr("Mark as read or unread"), Keymap.hint("mail.toggleRead")], [qsTr("Delete"), Keymap.hints("mail.delete").join(" ")],
             [qsTr("Select"), Keymap.hint("mail.select")], [qsTr("Undo"), Keymap.hint("app.undo")],
-            [qsTr("Show message details"), Keymap.hint("mail.details")], [qsTr("Show all shortcuts"), Keymap.hint("workspace.shortcuts")]] },
+            [qsTr("Show message details"), Keymap.hint("mail.details")], [qsTr("View original"), Keymap.hint("mail.viewOriginal")],
+            [qsTr("Show all shortcuts"), Keymap.hint("workspace.shortcuts")]] },
         { title: qsTr("Write"), rows: [
             [qsTr("Compose"), Keymap.hint("mail.compose")], [qsTr("Reply"), Keymap.hint(control.replyAllFirst ? "mail.replyAll" : "mail.reply")],
             [qsTr("Reply all"), Keymap.hint(control.replyAllFirst ? "mail.reply" : "mail.replyAll")], [qsTr("Reply to list"), Keymap.hint("mail.replyList")],

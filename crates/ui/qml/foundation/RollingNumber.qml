@@ -9,8 +9,7 @@ Item {
     id: root
 
     property int value: 0
-    // "99+" over 99 (notifications.md C5).
-    readonly property string text: value > 99 ? "99+" : String(value)
+    readonly property string text: Format.count(value)
     property QtObject style: Theme.text.label
     property color color: Theme.fg
 
@@ -25,7 +24,8 @@ Item {
         rising = value > shown
         previous.text = current.text
         shown = value
-        if (Theme.motionScale > 0 && visible) roll.restart()
+        // "14k+" stays "14k+" when one mail is read: nothing rolls.
+        if (Theme.motionScale > 0 && visible && current.text !== previous.text) roll.restart()
     }
 
     component Figure: Item {
@@ -49,7 +49,7 @@ Item {
     }
     Figure {
         id: current
-        text: root.shown > 99 ? "99+" : String(root.shown)
+        text: Format.count(root.shown)
     }
 
     ParallelAnimation {

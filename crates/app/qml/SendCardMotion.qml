@@ -537,7 +537,9 @@ Item {
         const grew = f.contentHeight - s.height
         if (++s.frames < 30 && (s.quiet < 1 || (Math.abs(grew) < 0.5 && s.quiet < 2)))
             return afterLayout(s, () => restateMeasure(s))
-        const glide = grew > 0.5 ? endOfPage() - f.contentY : 0
+        // Also for a banner that had its place before the step's start: the page has grown, but not
+        // since `height`.
+        const glide = endOfPage() - f.contentY
         if (glide > 0.5) {
             f.contentY += glide
             if (moving()) {
@@ -546,7 +548,7 @@ Item {
             }
         }
         // A page that got shorter at its end glides with the clamp (glideNextClamp).
-        after(s, moving() && Math.abs(grew) > 0.5 ? duration(Theme.spring.smooth) : 0, () => end(s))
+        after(s, moving() && (s.glided || Math.abs(grew) > 0.5) ? duration(Theme.spring.smooth) : 0, () => end(s))
     }
 
     // ---- Motions ----

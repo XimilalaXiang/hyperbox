@@ -15,7 +15,7 @@ use hyperbox_core::contract::{Error, Result};
 use imap_proto::{BodyStructure, ContentEncoding};
 
 use crate::cursor::{parse_remote_id, remote_id_of};
-use crate::session::{Budget, Session};
+use crate::session::{Budget, Session, says_nonexistent};
 use crate::sync::copies_in;
 use crate::uidset::UidSet;
 use hyperbox_mime::headers;
@@ -457,15 +457,35 @@ async fn open(session: &mut Session, remote_id: &str, write: bool) -> Result<(St
     } else {
         session.examine(path).await
     };
-    // A refused SELECT means the mailbox is gone; an answer too large is the server's fault.
+    // An answer too large is the server's fault.
     let mailbox = match opened {
-        Err(Error::Rejected(_)) if session.usable() => return Err(not_found()),
+        Err(Error::Rejected(refused)) if session.usable() => {
+            return Err(if write && !is_gone(session, path, &refused).await? {
+                Error::Server {
+                    message: refused,
+                    retry_after: None,
+                }
+            } else {
+                not_found()
+            });
+        }
         other => other?,
     };
     if mailbox.uidvalidity != uidvalidity {
         return Err(not_found());
     }
     Ok((path.to_owned(), uid))
+}
+
+/// Whether the mailbox that the server did not open is gone. Only NONEXISTENT (RFC 5530) or a
+/// LIST without the mailbox says so: a server with a passing problem refuses it too, and its
+/// messages are still there.
+async fn is_gone(session: &mut Session, path: &str, refused: &str) -> Result<bool> {
+    if says_nonexistent(refused) {
+        return Ok(true);
+    }
+    let listed = session.list().await?;
+    Ok(!listed.is_empty() && listed.iter().all(|f| f.remote_id != path))
 }
 
 #[cfg(test)]

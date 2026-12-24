@@ -111,7 +111,7 @@ impl Authentication {
 }
 
 /// Relaxed alignment: the From domain is the signing domain or one of its subdomains.
-fn aligned(from: &str, signer: &str) -> bool {
+pub(crate) fn aligned(from: &str, signer: &str) -> bool {
     !signer.is_empty()
         && (from == signer
             || from
@@ -120,21 +120,21 @@ fn aligned(from: &str, signer: &str) -> bool {
 }
 
 /// One Authentication-Results header (RFC 8601 2.2), in lowercase.
-struct Results {
+pub(crate) struct Results {
     /// `None`: the header starts with a result (Microsoft writes no authserv-id).
-    authserv: Option<String>,
-    checks: Vec<Check>,
+    pub(crate) authserv: Option<String>,
+    pub(crate) checks: Vec<Check>,
 }
 
 /// One result: `method=result prop=value …`.
-struct Check {
-    method: String,
-    result: String,
-    props: Vec<(String, String)>,
+pub(crate) struct Check {
+    pub(crate) method: String,
+    pub(crate) result: String,
+    pub(crate) props: Vec<(String, String)>,
 }
 
 impl Results {
-    fn read(value: &str) -> Self {
+    pub(crate) fn read(value: &str) -> Self {
         let text = without_comments(&value.to_lowercase());
         let mut parts = text.split(';').map(str::trim);
         let first = parts.next().unwrap_or_default();

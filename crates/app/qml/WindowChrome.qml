@@ -1,10 +1,10 @@
 import QtQuick
 import Hyperbox
 
-// The title bar's work, where the window's content runs under the system's title bar
-// (Platform.contentUnderTitleBar, macOS and Windows): the room the macOS window buttons keep at the
-// top of the app rail, and the top edge that moves the window and answers a double click. On
-// Windows the app draws the window buttons (WindowButtons) at the top-right corner instead. Main
+// The title bar's work, where the window's content runs in the system's title bar's place
+// (Platform.contentUnderTitleBar): the room the macOS window buttons keep at the top of the app
+// rail, and the top edge that moves the window and answers a double click. On Windows and Linux
+// the app draws the window buttons (WindowButtons) at the top-right corner instead. Main
 // puts it under the app, so it takes only the presses that no control takes. Where the desktop
 // decorates the window, it does nothing.
 Item {
@@ -14,7 +14,7 @@ Item {
     required property Item content
     // The content runs under the title bar: Main sets the window's flags from it.
     property bool active: Platform.contentUnderTitleBar
-    // The app draws the window buttons (Windows): Main shows WindowButtons while `active`.
+    // The app draws the window buttons (Windows, Linux): Main shows WindowButtons while `active`.
     property bool appButtons: Platform.appWindowButtons
     // The system's window buttons' room at the top of the rail: their safe area. 0 where the
     // desktop draws the title bar, where the app draws the buttons, and in full screen, where
@@ -77,7 +77,7 @@ Item {
             }
         }
         // A right click where no control is opens the window's menu on the release, as on a title
-        // bar (Windows; nothing elsewhere). A drag with the right button opens nothing.
+        // bar (Windows and Wayland; nothing elsewhere). A drag with the right button opens nothing.
         DragHandler {
             target: null
             acceptedButtons: Qt.RightButton

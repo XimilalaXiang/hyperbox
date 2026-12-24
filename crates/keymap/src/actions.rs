@@ -94,7 +94,10 @@ pub const ACTIONS: &[ActionDef] = &[
     action("mail.selectUp", &[Mail], &["Shift+K"]),
     action("mail.selectAll", &[Mail], &["Ctrl+A"]),
     action("mail.details", &[Mail], &["I"]),
+    action("mail.viewOriginal", &[Mail], &["Ctrl+U"]),
     action("mail.viewOptions", &[Mail], &["Shift+V"]),
+    action("mail.togglePane", &[Mail], &["F8"]),
+    action("mail.toggleFullView", &[Mail], &["Shift+F8"]),
     action("mail.goInbox", &[Mail], &["G,I"]),
     action("mail.goStarred", &[Mail], &["G,S"]),
     action("mail.goSent", &[Mail], &["G,T"]),
@@ -146,6 +149,16 @@ pub const ACTIONS: &[ActionDef] = &[
     action("signature.save", &[Signature], &["Ctrl+Enter"]),
     action("signature.askAi", &[Signature], &["Ctrl+J"]),
     action("signature.toggleHtml", &[Signature], &["Ctrl+Shift+H"]),
+    // The window of a message's source.
+    action("original.find", &[Original], &["Ctrl+F"]),
+    action("original.findNext", &[Original], &["F3", "Ctrl+G"]),
+    action(
+        "original.findPrevious",
+        &[Original],
+        &["Shift+F3", "Ctrl+Shift+G"],
+    ),
+    action("original.save", &[Original], &["Ctrl+S"]),
+    action("original.copySource", &[Original], &["Ctrl+Shift+C"]),
     // A dialog's confirm where a plain Enter may not (a destructive one, a text field).
     action("dialog.confirm", &[Dialog], &["Ctrl+Enter"]),
     // Booking.

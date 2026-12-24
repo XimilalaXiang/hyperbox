@@ -81,6 +81,9 @@ pub mod qobject {
         // Multi-select: the checked Threads (see `selection_text`) and how many.
         #[qproperty(QString, selection_json, READ, NOTIFY, cxx_name = "selectionJson")]
         #[qproperty(i32, checked_count, READ, NOTIFY, cxx_name = "checkedCount")]
+        // The unread rows in the list, what `checkUnread` checks. `unreadCount` also counts
+        // the Threads that are not loaded.
+        #[qproperty(i32, unread_rows, READ, NOTIFY, cxx_name = "unreadRows")]
         // While true, a reload's rows wait (at most `HOLD_CAP`): rows that slide to their new
         // places never meet a second change. `setSending` applies at once.
         #[qproperty(bool, hold, READ, WRITE = set_hold, NOTIFY)]
@@ -274,6 +277,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "checkAll"]
         fn check_all(self: Pin<&mut ThreadListModel>);
+        /// Checks the unread rows in the list, and only them.
+        #[qinvokable]
+        #[cxx_name = "checkUnread"]
+        fn check_unread(self: Pin<&mut ThreadListModel>);
         #[qinvokable]
         #[cxx_name = "clearChecked"]
         fn clear_checked(self: Pin<&mut ThreadListModel>);
@@ -384,6 +391,7 @@ pub struct ThreadListModelRust {
     selection: selection::Selection,
     selection_json: QString,
     checked_count: i32,
+    unread_rows: i32,
     shown_count: i32,
     groups_json: QString,
     grouping_mode: String,
@@ -1343,6 +1351,17 @@ impl qobject::ThreadListModel {
         self.selection_changed();
     }
 
+    fn check_unread(mut self: Pin<&mut Self>) {
+        let order: Vec<ThreadId> = self
+            .rows
+            .iter()
+            .filter(|r| r.thread.unread)
+            .map(|r| r.thread.id)
+            .collect();
+        self.as_mut().rust_mut().selection.all(&order);
+        self.selection_changed();
+    }
+
     fn clear_checked(mut self: Pin<&mut Self>) {
         if self.selection.is_empty() {
             return;
@@ -1351,8 +1370,14 @@ impl qobject::ThreadListModel {
         self.selection_changed();
     }
 
-    /// Drops checked Threads that left the rows, then publishes the selection.
+    /// After the rows changed: counts the unread ones, drops checked Threads that left the rows,
+    /// then publishes the selection.
     fn prune_checked(mut self: Pin<&mut Self>) {
+        let unread = count(self.rows.iter().filter(|r| r.thread.unread).count());
+        if unread != self.unread_rows {
+            self.as_mut().rust_mut().unread_rows = unread;
+            self.as_mut().unread_rows_changed();
+        }
         let shown: HashSet<ThreadId> = self.rows.iter().map(|r| r.thread.id).collect();
         self.as_mut().rust_mut().selection.retain(&shown);
         self.selection_changed();

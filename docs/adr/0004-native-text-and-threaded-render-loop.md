@@ -4,7 +4,7 @@ Date: 2026-11-11. Status: accepted. Replaces the text line of 0002. Task: HB-021
 
 ## Decision
 - Text uses `Text.NativeRendering` (FreeType glyphs in a GPU texture atlas), set in `Label.qml` and `SearchField.qml`. The half-leading shift of 0002 stays.
-- The app asks Qt for the threaded render loop: `hyperbox::configure_rendering()` sets `QSG_RENDER_LOOP=threaded` before Qt starts, unless the user set a loop. The backend stays OpenGL (Qt's Linux default).
+- The app asks Qt for the threaded render loop: `hyperbox::configure_rendering()` sets `QSG_RENDER_LOOP=threaded` before Qt starts, unless the user set a loop or the software backend (which crashed on a render thread). The backend stays OpenGL (Qt's Linux default).
 - `ListPane`'s list view reuses its row delegates (`reuseItems: true`).
 - `hyperbox-bench` and `design/review/bench.py` measure frame intervals on the real display. Run them after a change to text, lists, or the render path.
 

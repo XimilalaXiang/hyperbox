@@ -940,7 +940,7 @@ fn reason(e: &Error) -> (&'static str, f64) {
 }
 
 /// A sentence for people about a failed fetch or save (attachments.md, the save error toast).
-fn error_text(e: &Error, name: &str) -> String {
+pub(crate) fn error_text(e: &Error, name: &str) -> String {
     match e {
         Error::Offline(_) => "You are offline. Try again when you are connected.".into(),
         Error::Auth(_) => "Sign in again to get this file.".into(),

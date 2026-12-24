@@ -5,10 +5,22 @@
   "author": "Arctic Ice Studio",
   "dark": {
     "accent": "oklch(0.7746 0.0622 217.5)",
-    "neutral": "oklch(0.3244 0.0229 264.2)"
+    "neutral": "oklch(0.3244 0.0229 264.2)",
+    "code": {
+      "name": "#81a1c1",
+      "attr": "#8fbcbb",
+      "value": "#a3be8c",
+      "mark": "#b48ead"
+    }
   },
   "light": {
     "accent": "oklch(0.5944 0.0772 254.0)",
-    "neutral": "oklch(0.9513 0.0074 260.7)"
+    "neutral": "oklch(0.9513 0.0074 260.7)",
+    "code": {
+      "name": "#81a1c1",
+      "attr": "#8fbcbb",
+      "value": "#a3be8c",
+      "mark": "#b48ead"
+    }
   }
 }

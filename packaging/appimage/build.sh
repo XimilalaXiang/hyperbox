@@ -74,12 +74,27 @@ echo "built $tarball"
 # release's full package is in the folder, and the feed releases.linux-<arch>.json. Each
 # architecture is its own channel, so an AppImage only gets packages of its own architecture.
 # The pack ID and the channels name the packages and the updater's folders: never change them.
-# AppImageLauncher and other tools that read X-AppImage-Integrate (libappimage) add no launcher
-# entry of their own ("Hyperbox (1)"): the app writes its own, with the app ID that D-Bus
-# activation needs (crates/app/src/appimage.rs). The AppImage's top-level desktop file links to
-# this one. Only the AppImage gets the key; the tarball above has the plain file.
-sed -i '/^\[Desktop Entry\]$/a X-AppImage-Integrate=false' \
+# The AppImage's desktop file gets the keys that AppImage tools read; the AppImage's top-level
+# desktop file links to it, and the tarball above has the plain file.
+# - X-AppImage-Integrate=false: AppImageLauncher and other tools that read it (libappimage) add no
+#   launcher entry of their own ("Hyperbox (1)"): the app writes its own, with the app ID that D-Bus
+#   activation needs (crates/app/src/appimage.rs).
+# - The others tell AppImage managers (AppManager) which version this is and where the next one is.
+repo=daedlock/hyperbox
+sed -i "/^\[Desktop Entry\]\$/a \\
+X-AppImage-Integrate=false\\
+X-AppImage-Name=Hyperbox\\
+X-AppImage-Version=$version\\
+X-AppImage-Arch=$arch\\
+X-AppImage-Homepage=https://github.com/$repo\\
+X-AppImage-UpdateURL=https://github.com/$repo" \
   "$appdir/usr/share/applications/email.hyperbox.Hyperbox.desktop"
+# The same for AppImageUpdate: the newest release's .zsync file, which the release workflow makes.
+# These tools and Velopack do not meet: both put a whole AppImage at the same path, and Velopack
+# installs only a version newer than the one that runs.
+packaging/appimage/update-info.py \
+  "gh-releases-zsync|${repo/\//|}|latest|Hyperbox-*-linux-$arch.AppImage.zsync" \
+  /opt/vpk/.store/vpk/*/vpk/*/vendor/appimagekit-runtime-"$arch"
 releases="$out/appimage"
 channel="linux-$arch"
 mkdir -p "$releases"

@@ -308,28 +308,43 @@ pub fn text_document(text: &str, look: &str) -> String {
 /// A mail that paints no ground of its own (a personal mail: text, links, maybe a colored word)
 /// always reads in the theme, as plain text does. `themed` is for a designed mail (a newsletter
 /// with its own backgrounds): its colors are mapped to the theme, or else it shows as sent, on
-/// its own white page. A mail with its own dark scheme keeps it either way. `images`: remote
-/// images may load.
+/// its own white page, or in its own dark scheme when it draws dark. `images`: remote images may
+/// load.
 pub fn document(html: &str, images: bool, look: &str, themed: bool) -> String {
     page(html, images, look, themed).html
 }
 
 /// `document` with the page's kind (`Document::designed`).
 fn page(html: &str, images: bool, look: &str, themed: bool) -> Document {
-    let page = theme::page(html, look);
-    let designed = matches!(page, theme::Page::Themed { painted: true, .. });
+    let dark = theme::dark_look(look);
+    // The mail's color-scheme queries take the reader's scheme, whatever the page kind, and the
+    // colors are mapped as those rules draw the mail.
+    let pinned = theme::pin_scheme(html, dark);
+    let pinned_html = pinned.as_ref().map_or(html, |p| p.html.as_str());
+    let page = theme::page(pinned_html, look);
+    // A mail whose own dark scheme draws it dark already reads in a dark theme: it shows as its
+    // sender made it, with nothing to switch.
+    let own_dark = dark && pinned.as_ref().is_some_and(|p| p.dark_design(&page));
+    let designed = !own_dark && matches!(page, theme::Page::Themed { painted: true, .. });
+    let light_pinned;
     let (html, base_style) = match &page {
+        _ if own_dark => (pinned_html, OWN_DARK),
         theme::Page::Themed {
             html: mapped,
             painted,
+            ..
         } if themed || !painted => (mapped.as_str(), THEMED),
-        theme::Page::OwnScheme(author) if theme::dark_look(look) => (author.as_str(), OWN_DARK),
-        theme::Page::OwnScheme(author) => (author.as_str(), "html{color-scheme:var(--hb-scheme)}"),
-        theme::Page::Themed { .. } | theme::Page::Original => (html, AS_SENT),
+        // Shown as sent on a white page: pin dark queries off so a mail whose own dark scheme
+        // kept light backgrounds never paints light dark-mode text onto white cells.
+        _ if dark && pinned.as_ref().is_some_and(|p| p.own) => {
+            light_pinned = theme::pin_scheme(html, false);
+            (
+                light_pinned.as_ref().map_or(html, |p| p.html.as_str()),
+                AS_SENT,
+            )
+        }
+        _ => (pinned_html, AS_SENT),
     };
-    // The mail's color-scheme queries take the reader's scheme, whatever the page kind.
-    let pinned = theme::pin_scheme(html, look);
-    let html = pinned.as_deref().unwrap_or(html);
     let html = fold_quotes(&fit_root(html), false, &fold_label(look));
     let head = head(images, look, base_style);
     // After a doctype, so the page keeps its standards mode.
@@ -582,7 +597,7 @@ mod tests {
             personal,
             "<p style=\"color:#222\">Hi <font color=\"red\">there</font></p>",
             "<body bgcolor=\"#ffffff\"><span style=\"background-color:transparent\">Hi</span></body>",
-            // Its own dark scheme keeps it either way.
+            // A dark scheme of its own does not make a mail designed.
             "<style>@media (prefers-color-scheme:dark){li{color:#ccc}}</style><p>Hey</p>",
         ] {
             for themed in [false, true] {
@@ -601,13 +616,32 @@ mod tests {
     }
 
     #[test]
-    fn a_mail_with_its_own_dark_scheme_gets_a_browsers_dark_text() {
-        let mail = "<style>@media (prefers-color-scheme:dark){li{color:#ccc}}</style><p>Hey</p>";
+    fn a_mail_with_its_own_dark_scheme_gets_a_browsers_dark_text_when_dark() {
+        let mail = "<style>@media (prefers-color-scheme:dark){body{background:#111}li{color:#ccc}}</style>\
+                    <table bgcolor=\"#0a2540\"><tr><td>Hey</td></tr></table>";
         let dark = "--hb-scheme:dark;--hb-surface:#222;--hb-fg:#eee;--hb-link:#acf";
         let light = "--hb-scheme:light;--hb-surface:#fff;--hb-fg:#111;--hb-link:#36c";
-        assert!(document(mail, false, dark, true).contains("color:#fff}a{color:#9e9eff}"));
-        let page = document(mail, false, light, true);
-        assert!(!page.contains("color:#fff"), "{page}");
+        for themed in [false, true] {
+            assert!(document(mail, false, dark, themed).contains(OWN_DARK));
+            let page = document(mail, false, light, themed);
+            assert!(!page.contains(OWN_DARK), "{page}");
+        }
+        // With no ground of its own, it reads in the theme like any personal mail.
+        let personal =
+            "<style>@media (prefers-color-scheme:dark){li{color:#ccc}}</style><p>Hey</p>";
+        for themed in [false, true] {
+            assert!(document(personal, false, dark, themed).contains(THEMED));
+        }
+        // With a white background and no text color, it never gets white-on-white OWN_DARK text.
+        let white_cell = "<meta name=\"color-scheme\" content=\"light dark\">\
+                          <table bgcolor=\"#ffffff\"><tr><td>Order confirmed</td></tr></table>";
+        let matched = document(white_cell, false, dark, true);
+        assert!(
+            matched.contains(THEMED) && !matched.contains(OWN_DARK),
+            "{matched}"
+        );
+        let sent = document(white_cell, false, dark, false);
+        assert!(sent.contains(AS_SENT) && !sent.contains(OWN_DARK), "{sent}");
     }
 
     #[test]

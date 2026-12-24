@@ -24,6 +24,7 @@ pub mod desktop_theme;
 pub mod diagnostics;
 mod file_url;
 pub mod fold_rule;
+pub mod graphics;
 pub mod html;
 pub mod install;
 pub mod instance;
@@ -37,6 +38,7 @@ pub mod memory;
 mod menu_actions;
 pub mod migrate;
 mod notifications;
+mod original_message;
 mod outbox;
 pub mod page_heights;
 pub mod pdf_export;
@@ -51,6 +53,7 @@ pub mod sender_photo;
 pub mod service;
 mod signature_editor;
 mod signature_view;
+mod source_lines;
 mod spelling;
 pub mod startup;
 pub mod system_setup;
@@ -90,15 +93,22 @@ pub fn set_desktop_identity() {
 /// Asks Qt for the threaded render loop (docs/adr/0004): animations then advance once per display
 /// refresh, on any refresh rate. Qt picks the basic loop for some drivers (the Wayland EGL plugin
 /// does for NVIDIA), and the basic loop advances animations at a fixed 60 Hz. A loop the user sets
-/// with `QSG_RENDER_LOOP` wins.
+/// with `QSG_RENDER_LOOP` wins. The software backend keeps Qt's own choice, the basic loop: on a
+/// render thread it draws a `Shape` whose item already left the window, and that crashed.
 ///
 /// # Safety
 /// Sets an environment variable: call it before any other thread starts.
 pub unsafe fn configure_rendering() {
-    if std::env::var_os("QSG_RENDER_LOOP").is_none() {
+    if std::env::var_os("QSG_RENDER_LOOP").is_none() && !software_rendering() {
         // SAFETY: the caller promises that no other thread runs yet.
         unsafe { platform::set_qt_env("QSG_RENDER_LOOP", "threaded") };
     }
+}
+
+/// Whether this run draws with the processor (`QT_QUICK_BACKEND=software`): the person's choice, or
+/// a start after the graphics failed (`graphics`).
+fn software_rendering() -> bool {
+    std::env::var_os("QT_QUICK_BACKEND").is_some_and(|backend| backend == "software")
 }
 
 /// Logs wheel events when HYPERBOX_DEBUG_WHEEL is set (docs/adr/0008). Call after the

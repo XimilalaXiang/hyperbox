@@ -5,6 +5,7 @@ The release workflow (`.github/workflows/release.yml`, [ADR 0017](adr/0017-distr
 | File | For |
 | --- | --- |
 | `Hyperbox-X.Y.Z-linux-<arch>.AppImage` | Ubuntu, Debian, Fedora, other Linux. Made by `vpk pack` (Velopack). |
+| `Hyperbox-X.Y.Z-linux-<arch>.AppImage.zsync` | AppImage managers and AppImageUpdate: the block list of the AppImage, to download only what changed. |
 | `Hyperbox-X.Y.Z-linux-<arch>-full.nupkg`, `…-delta.nupkg`, `releases.linux-<arch>.json`, `assets.linux-<arch>.json` | The AppImage's updates: the packages and the feed that installed AppImages read. |
 | `hyperbox-X.Y.Z-<arch>.tar.gz` | The AUR package `hyperbox-bin`: the same AppDir in `opt/hyperbox`. |
 | `install.sh` | The one-line installer (`packaging/install.sh` of the release commit). `https://hyperbox.email/install.sh` redirects to the latest release's copy (`_redirects` in `daedlock/hushbox-site`). |
@@ -21,6 +22,12 @@ The feed is the GitHub releases of `daedlock/hyperbox`: the app asks GitHub's AP
 - `prepare` makes the release as a draft; each build job uploads its architecture's AppImage, update packages, feed and AUR tarball to it; `publish` adds `SHA256SUMS` and `install.sh` and makes it public. Installed AppImages see the new version only then, with every file in place. The last release's full package (downloaded for the delta) stays out.
 - A pre-release is not in the feed. To take back a bad release, delete it or mark it a pre-release; an AppImage that already updated stays on that version until a newer one comes.
 - The tarball has no Velopack files (`usr/bin/UpdateNix`, `usr/bin/sq.version`), so the AUR package never updates itself; the Arch source package (`PKGBUILD.source`) is built without the `updater` feature.
+
+### AppImage managers
+
+The AppImage also tells other tools where its updates are. Its runtime holds the update information `gh-releases-zsync|daedlock|hyperbox|latest|Hyperbox-*-linux-<arch>.AppImage.zsync` (`packaging/appimage/update-info.py` writes it before `vpk pack`), and its desktop file has the `X-AppImage-*` keys (`build.sh`). `smoke.sh` checks both. AppImageUpdate and managers such as AppManager read them.
+
+Velopack does not use any of this, and the two do not meet: each puts a whole AppImage at the same path, the update package holds the same bytes as the AppImage, and Velopack installs only a version newer than the one that runs. Installed tools look for the name pattern, so keep the AppImage's name.
 
 ### Test an update before a release
 

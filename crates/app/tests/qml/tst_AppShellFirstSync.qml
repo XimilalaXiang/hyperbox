@@ -36,7 +36,7 @@ Item {
                   check(test.list.footerStart === "Syncing…", "the footer says Syncing…, got " + test.list.footerStart)
                   check(!shell.banner.visible, "no offline banner")
                   check(!test.list.listView.children.some(c => c.item && c.item.title !== undefined), "no empty state during the first load")
-                  const pick = shell.pickPane.children[0]
+                  const pick = Array.from(shell.pickPane.children).find(c => c.title !== undefined)
                   check(shell.pickPane.visible && pick.title === "Pick a thread"
                       && pick.body === "Mail shows up in the list as it downloads, newest first.", "the reader says mail is on its way")
               } },

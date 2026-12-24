@@ -642,6 +642,54 @@ async fn one_id_twice_in_a_page_counts_once_by_its_last_entry() {
     );
 }
 
+/// Microsoft: a changed item comes with its id and "at least the updated properties". A read mark
+/// can come alone, and the message keeps its sender, subject, time and folder.
+#[tokio::test]
+async fn an_entry_with_only_the_read_mark_gives_the_whole_message() {
+    let fake = FakeGraphMail::start().await;
+    seed(&fake, INBOX, "in", 1);
+    let mail = source(&fake);
+    let (first, cursor) = drain(&mail, None, 10).await;
+    let mut read = summaries(&first)[0].clone();
+    read.flags.seen = true;
+
+    fake.state().messages.get_mut("in00").unwrap().json["isRead"] = true.into();
+    fake.state().extra_entries = vec![(INBOX.into(), json!({ "id": "in00", "isRead": true }))];
+    let (changes, _) = drain(&mail, Some(&cursor), 10).await;
+    assert_eq!(changes, [Change::Summary(read)]);
+}
+
+/// The message is gone before the sync reads the rest of it: a delete, not an empty message.
+#[tokio::test]
+async fn an_entry_with_only_the_read_mark_of_a_gone_message_is_a_delete() {
+    let fake = FakeGraphMail::start().await;
+    let mail = source(&fake);
+    let (_, cursor) = drain(&mail, None, 10).await;
+
+    fake.state().extra_entries = vec![(INBOX.into(), json!({ "id": "gone", "isRead": true }))];
+    let (changes, _) = drain(&mail, Some(&cursor), 10).await;
+    assert_eq!(
+        changes,
+        [Change::Deleted {
+            remote_id: "gone".into()
+        }]
+    );
+}
+
+/// The rest of the message cannot be read now: the page comes again, and no change is lost.
+#[tokio::test]
+async fn an_entry_whose_message_cannot_be_read_gives_the_page_again() {
+    let fake = FakeGraphMail::start().await;
+    seed(&fake, INBOX, "in", 1);
+    let mail = source(&fake);
+    let (_, cursor) = drain(&mail, None, 10).await;
+
+    fake.state().extra_entries = vec![(INBOX.into(), json!({ "id": "in00", "isRead": true }))];
+    fake.state().failed_message_reads = 1;
+    let error = mail.sync(Some(&cursor), 10).await.unwrap_err();
+    assert!(error.is_transient(), "{error:?}");
+}
+
 /// `days` days ago, as Graph writes a received time.
 fn days_ago(days: i64) -> String {
     jiff::Timestamp::from_second(jiff::Timestamp::now().as_second() - days * 86_400)

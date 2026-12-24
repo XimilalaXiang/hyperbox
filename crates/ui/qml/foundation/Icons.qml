@@ -110,6 +110,8 @@ QtObject {
         "square-code": "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M10 9.5 8 12l2 2.5 M14 9.5 l2 2.5-2 2.5",
         "type": "M4 7V4h16v3 M9 20h6 M12 4v16",
         "sparkle": "M12 3v4 M12 17v4 M3 12h4 M17 12h4 M5.6 5.6 l2.8 2.8 M15.6 15.6 l2.8 2.8 M5.6 18.4 l2.8-2.8 M15.6 8.4 l2.8-2.8",
+        "maximize": "M15 3h6v6 M21 3l-7 7 M3 21l7-7 M9 21H3v-6",
+        "minimize": "M4 14h6v6 M20 10h-6V4 M14 10l7-7 M3 21l7-7",
     })
     // Brand marks on a 48 × 48 grid, filled in the brand's own colors, never themed; a null color
     // is the text color (the icon's color).

@@ -14,6 +14,11 @@ Item {
     property var calendar
     property var settings
     readonly property var box: main?.contentItem.children.find(c => c.commandPalette !== undefined)?.commandPalette ?? null
+    property bool emptied: false
+    Connections {
+        target: test.box
+        function onGroupsChanged() { if (test.box.visible && !test.box.groups.length) test.emptied = true }
+    }
     Component { id: windowComponent; Main {} }
     Component.onCompleted: main = windowComponent.createObject(test)
     TestEvent { id: input }
@@ -80,7 +85,19 @@ Item {
                 type("go to mail")
                 key(Qt.Key_Return)
             } },
-            { what: "the palette opens Mail", until: () => !box.visible && !main.calendarOpen && shell.mailKeys }
+            { what: "the palette opens Mail", until: () => !box.visible && !main.calendarOpen && shell.mailKeys, then: () => key(Qt.Key_K, Qt.ControlModifier) },
+            { what: "Mail's palette, with its fade", until: () => box.opened && box.groups.length > 0, then: () => {
+                Theme.motionScale = 1
+                type("below the list")
+                check(box.items.length === 1, "one command, got " + box.items.length)
+                emptied = false
+                key(Qt.Key_Return)
+            } },
+            // The command leaves the list when it runs; the palette is still on screen then.
+            { what: "the picked command stays until the palette is gone", until: () => !box.visible && shell.readingPane === "bottom", then: () => {
+                Theme.motionScale = 0
+                check(!emptied, "the palette showed no matches while it closed")
+            } }
         ]
     }
 }

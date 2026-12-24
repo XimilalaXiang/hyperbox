@@ -21,7 +21,7 @@ Item {
     // A narrow window: the section list is the first page, and a section opens over it.
     property bool narrow: false
     // { mode: system | dark | light, theme, themeLight, density: compact | comfortable,
-    //   motion: system | full | reduced, hideTitleBar, smoothScrolling } (QtCore Settings in Main.qml).
+    //   motion: system | full | reduced, hideTitleBar, smoothScrolling, sidebarCounts: new | unread } (QtCore Settings in Main.qml).
     required property QtObject appearance
     // The theme engine's state (Main.qml); the Theme group shows when there is one.
     property ThemeState themeState: null
@@ -129,6 +129,7 @@ Item {
 
     // For the tests.
     readonly property alias themeControl: themeControl
+    readonly property alias styleControl: styleControl
     readonly property alias layoutControl: layoutControl
     readonly property alias densityControl: densityControl
     readonly property alias accountStyleControl: accountStyleControl
@@ -175,6 +176,8 @@ Item {
     signal signatureWindowRequested(real account, int tone, string address, string name)
     // Import from "file" or "clipboard".
     signal themeImportRequested(string source)
+    // The shell shows the new layout with its pane open (Main.qml).
+    signal readingPaneChosen(string value)
 
     function openSection(name) {
         sectionPages[sections.indexOf(name)].scrollTop()
@@ -795,26 +798,28 @@ Item {
                     }
                 }
                 SettingRow {
-                    title: qsTr("Layout")
-                    description: qsTr("Islands sets the panes apart. Inverted puts them on a lighter ground.")
-                    Segmented {
-                        id: layoutControl
+                    id: sidebarCountsRow
+                    readonly property bool unread: root.appearance.sidebarCounts === "unread"
+                    title: qsTr("Sidebar counts")
+                    description: unread ? qsTr("Counts every unread thread in each inbox and folder.")
+                        : qsTr("Counts new mail from people since you last looked at your inbox.")
+                    Select {
+                        objectName: "sidebarCounts"
                         Layout.preferredWidth: Theme.px(240)
-                        label: qsTr("Layout")
-                        options: [
-                            { value: "classic", label: qsTr("Classic") },
-                            { value: "islands", label: qsTr("Islands") },
-                            { value: "inverted", label: qsTr("Inverted") }
-                        ]
-                        value: root.appearance.layout
-                        onActivated: v => root.appearance.layout = v
+                        label: qsTr("Sidebar counts")
+                        hideLabel: true
+                        options: [{ value: "new", label: qsTr("New mail") }, { value: "unread", label: qsTr("All unread mail") }]
+                        value: sidebarCountsRow.unread ? "unread" : "new"
+                        onActivated: v => root.appearance.sidebarCounts = v
                     }
                 }
-                // macOS and Windows: the window buttons in the app, or the system's title bar.
+                // The window buttons in the app, or the system's title bar.
                 SettingRow {
                     visible: Platform.contentUnderTitleBar
                     title: qsTr("Hide the title bar")
-                    description: Platform.appWindowButtons
+                    description: Platform.appWindowFrame
+                        ? qsTr("The window buttons sit at the top right. Turn off to show the title bar of your desktop.")
+                        : Platform.appWindowButtons
                         ? qsTr("The window buttons sit at the top right. Turn off to show the Windows title bar.")
                         : qsTr("The window buttons sit at the top of the rail. Turn off to show the macOS title bar.")
                     Switch {
@@ -851,6 +856,57 @@ Item {
                         checked: root.appearance.smoothScrolling
                         onToggled: root.appearance.smoothScrolling = checked
                     }
+                }
+            }
+        }
+        // Where the thread pane sits, and the look of the panes (artboard LayoutSettings).
+        SettingGroup {
+            title: qsTr("Layout")
+            SettingCard {
+                ChoiceCards {
+                    id: layoutControl
+                    Layout.fillWidth: true
+                    Layout.margins: 12
+                    label: qsTr("Layout")
+                    choices: [
+                        { value: "right", label: qsTr("Right"), detail: qsTr("The thread beside the list") },
+                        { value: "bottom", label: qsTr("Bottom"), detail: qsTr("The thread below the list") }
+                    ]
+                    value: root.appearance.readingPane
+                    preview: Component {
+                        LayoutPreview {
+                            property string choice: "right"
+                            readingPane: choice
+                            look: root.appearance.layout
+                        }
+                    }
+                    onActivated: v => root.readingPaneChosen(v)
+                }
+            }
+        }
+        SettingGroup {
+            title: qsTr("Style")
+            SettingCard {
+                ChoiceCards {
+                    id: styleControl
+                    Layout.fillWidth: true
+                    Layout.margins: 12
+                    label: qsTr("Style")
+                    columns: 3
+                    choices: [
+                        { value: "classic", label: qsTr("Classic"), detail: qsTr("Panes with thin lines") },
+                        { value: "islands", label: qsTr("Islands"), detail: qsTr("Panes set apart") },
+                        { value: "inverted", label: qsTr("Inverted"), detail: qsTr("Lighter ground in dark") }
+                    ]
+                    value: root.appearance.layout
+                    preview: Component {
+                        LayoutPreview {
+                            property string choice: "classic"
+                            look: choice
+                            small: true
+                        }
+                    }
+                    onActivated: v => root.appearance.layout = v
                 }
             }
         }

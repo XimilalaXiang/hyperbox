@@ -1075,13 +1075,14 @@ Item {
     Connections {
         target: stage.tracker
         // In the turn of the change (rule 2): a banner that comes or goes on a card reads whether
-        // the page was at its end.
+        // the page was at its end. While a step runs, the answer from its start stays: the step
+        // keeps the page at its end, and a banner may have its place before this turn.
         function onRevisionChanged() {
             for (const r of stage.tracker.records) {
                 const p = stage.plays[String(r.key)]
                 if (!p) continue
                 const target = stage.tracker.target(r)
-                if (p.card && r.presented === "card" && (target === "failed") !== (stage.shownOf(r) === "failed"))
+                if (p.card && !p.step && r.presented === "card" && (target === "failed") !== (stage.shownOf(r) === "failed"))
                     p.atEnd = stage.pane.flickable.atYEnd
             }
             stage.countdown()
@@ -1126,15 +1127,20 @@ Item {
         }
     }
 
-    // What ends every motion at once (rule 8): the window's size, ratio, theme or motion, a hidden
-    // window, another thread or page, a hand scroll during a rise, a modal popup. A window that
-    // shows again shows each send as it is now: what came while it hid shows no motion.
+    // What ends every motion at once (rule 8): the size of the window or of the reader (a drag of
+    // the divider, another layout), the ratio, theme or motion, a hidden window, another thread or
+    // page, a hand scroll during a rise, a modal popup. A window that shows again shows each send
+    // as it is now: what came while it hid shows no motion.
     readonly property real windowWidth: Window.window?.width ?? 0
     readonly property real windowHeight: Window.window?.height ?? 0
+    readonly property real readerWidth: pane?.width ?? 0
+    readonly property real readerHeight: pane?.height ?? 0
     readonly property real ratio: Window.window?.devicePixelRatio ?? 1
     readonly property bool shows: !!Window.window?.visible
     onWindowWidthChanged: finish()
     onWindowHeightChanged: finish()
+    onReaderWidthChanged: finish()
+    onReaderHeightChanged: finish()
     onRatioChanged: finish()
     onShowsChanged: finish()
     onThreadChanged: finish()

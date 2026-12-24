@@ -322,10 +322,12 @@ ColumnLayout {
         }
 
         Tooltip {
+            // The exact number when the head shows a short one.
+            readonly property string exactCount: root.count < 1000 || root.open ? "" : qsTr("%1 unread").arg(Format.exactCount(root.count))
             x: head.width + Theme.space2
             y: Math.round((head.height - height) / 2)
-            visible: head.hovered && (root.tip !== "" || name.truncated)
-            text: root.tip !== "" ? root.tip : root.text
+            visible: head.hovered && (root.tip !== "" || name.truncated || exactCount !== "")
+            text: (root.tip !== "" ? root.tip : root.text) + (exactCount !== "" ? " · " + exactCount : "")
         }
     }
 

@@ -2,9 +2,9 @@ import QtQuick
 import QtQuick.Layouts
 import Hyperbox.Ui
 
-// Saved keys that did not load (Settings › Keyboard, artboards Settings2KeyboardStates): a card
-// with a line for each, its × removes that one, "Remove N" removes them all. A saved text that
-// does not read at all has no lines; its button is Reset all.
+// Saved keys that did not load, or that the preset set aside (Settings › Keyboard, artboards
+// Settings2KeyboardStates): a card with a line for each, its × removes that one, "Remove N"
+// removes them all. A saved text that does not read at all has no lines; its button is Reset all.
 Rectangle {
     id: root
 
@@ -12,6 +12,7 @@ Rectangle {
     required property QtObject words
     readonly property bool whole: problems.length === 1
         && (problems[0].reason === "saved_unreadable" || problems[0].reason === "saved_too_long")
+    readonly property string kind: words.problemKind(problems)
     readonly property alias button: headButton
     readonly property alias lines: lineRepeater
 
@@ -55,6 +56,9 @@ Rectangle {
                 font.weight: 500
                 wrapMode: Text.WordWrap
                 text: root.whole ? qsTr("Hyperbox could not read your saved keys")
+                    : root.kind === "mixed" ? qsTr("%1 of your keys do not work").arg(root.problems.length)
+                    : root.kind === "aside" ? (root.problems.length === 1 ? qsTr("1 of your keys is set aside")
+                        : qsTr("%1 of your keys are set aside").arg(root.problems.length))
                     : root.problems.length === 1 ? qsTr("1 of your keys did not load in this version")
                     : qsTr("%1 of your keys did not load in this version").arg(root.problems.length)
             }

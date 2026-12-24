@@ -104,7 +104,7 @@ Item {
             { what: "the bar comes back with the mail", until: () => bar.opened,
               then: () => {
                   archived = JSON.parse(shell.threads.selectionJson).ids
-                  nextThread = shell.threads.threadId(start + 6)
+                  nextThread = shell.threads.threadId(start + 3)
                   const archive = barButton("Archive")
                   check(!!archive && archive.enabled, "the bar has Archive")
                   input.mouseClick(archive, archive.width / 2, archive.height / 2, Qt.LeftButton, Qt.NoModifier, -1)
@@ -113,7 +113,7 @@ Item {
                   && archived.every(id => shell.threads.rowOf(id) < 0) && shell.toast.visible,
               then: () => {
                   check(shell.toast.message === "Archived 3 threads", "toast: " + shell.toast.message)
-                  check(shell.currentThread === nextThread, "the cursor goes to the first row after them")
+                  check(shell.currentThread === nextThread, "the thread that was open comes back")
                   check(!bar.visible && !shell.summaryPane.visible, "the bar and the summary leave")
                   key(Qt.Key_X)
               } },

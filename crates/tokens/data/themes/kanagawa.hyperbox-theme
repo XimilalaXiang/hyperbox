@@ -5,10 +5,22 @@
   "author": "rebelot",
   "dark": {
     "accent": "oklch(0.6937 0.0951 263.7)",
-    "neutral": "oklch(0.2433 0.0170 285.1)"
+    "neutral": "oklch(0.2433 0.0170 285.1)",
+    "code": {
+      "name": "#7e9cd8",
+      "attr": "#e6c384",
+      "value": "#98bb6c",
+      "mark": "#957fb8"
+    }
   },
   "light": {
     "accent": "oklch(0.5211 0.0862 261.5)",
-    "neutral": "oklch(0.9360 0.0625 101.6)"
+    "neutral": "oklch(0.9360 0.0625 101.6)",
+    "code": {
+      "name": "#4d699b",
+      "attr": "#77713f",
+      "value": "#6f894e",
+      "mark": "#624c83"
+    }
   }
 }

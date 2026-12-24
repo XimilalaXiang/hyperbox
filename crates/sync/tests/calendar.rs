@@ -441,6 +441,31 @@ async fn a_failed_refresh_is_logged_and_an_offline_one_is_not() {
     assert_eq!(count("the test network is gone"), 0, "{logged:?}");
 }
 
+/// A per-calendar `NotFound` or `Rejected` failure logs a warning with the account number so it
+/// is not silent.
+#[tokio::test(start_paused = true)]
+async fn a_per_calendar_not_found_or_rejected_failure_is_logged() {
+    let _ = log::set_logger(&Capture);
+    log::set_max_level(log::LevelFilter::Trace);
+    for error in [
+        Error::NotFound("the test calendar answered 404".into()),
+        Error::Rejected("the test calendar refused 403".into()),
+    ] {
+        let mail = Fake::new(gmail_folders());
+        let t = setup(gmail_account(), mail.clone()).await;
+        let source = Arc::new(Calendar::default());
+        *source.failure.lock().unwrap() = Some(error);
+        t.engine
+            .start(t.account, with_calendar(mail, Some(source)), DEFAULT_POLL)
+            .unwrap();
+        hyperbox_conformance::engine::run_for(1).await;
+    }
+    let logged = LOGGED.lock().unwrap().clone();
+    let count = |text: &str| logged.iter().filter(|l| l.contains(text)).count();
+    assert_eq!(count("the test calendar answered 404"), 1, "{logged:?}");
+    assert_eq!(count("the test calendar refused 403"), 1, "{logged:?}");
+}
+
 /// A fixed access token for the Google adapter on loopback.
 struct Token;
 

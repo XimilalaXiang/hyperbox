@@ -119,21 +119,17 @@ impl Platform for Windows {
     }
 
     /// The app draws to the window's top edge, as Windows 11's own apps do; the window buttons
-    /// are the app's (`WindowButtons.qml`, `cpp/window_frame.cpp`).
-    fn content_under_title_bar(&self) -> bool {
-        true
-    }
-
-    fn app_window_buttons(&self) -> bool {
-        true
+    /// are the app's (`WindowButtons.qml`, `cpp/window_chrome_windows.cpp`).
+    fn title_bar(&self) -> super::TitleBar {
+        super::TitleBar::AppButtons
     }
 
     fn place_maximize_button(&self, x: f64, y: f64, width: f64, height: f64) {
-        ffi::hyperbox_app_window_frame_maximize_button(x, y, width, height);
+        ffi::hyperbox_app_window_chrome_maximize_button(x, y, width, height);
     }
 
     fn show_window_menu(&self, x: f64, y: f64) {
-        ffi::hyperbox_app_window_frame_system_menu(x, y);
+        ffi::hyperbox_app_window_chrome_menu(x, y);
     }
 
     /// The taskbar button whose badge shows the new-mail count, and the window's frame while the
@@ -143,11 +139,11 @@ impl Platform for Windows {
         mut engine: std::pin::Pin<&mut cxx_qt_lib::QQmlApplicationEngine>,
     ) {
         ffi::hyperbox_app_taskbar_follow(engine.as_mut());
-        ffi::hyperbox_app_window_frame_follow(engine);
+        ffi::hyperbox_app_window_chrome_follow(engine);
     }
 
     fn title_bar_changed(&self) {
-        ffi::hyperbox_app_window_frame_apply();
+        ffi::hyperbox_app_window_chrome_apply();
     }
 
     /// Background mode: the lowest CPU, I/O and memory priority for this thread.

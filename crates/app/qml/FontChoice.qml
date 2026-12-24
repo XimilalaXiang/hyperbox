@@ -79,7 +79,8 @@ Select {
             padding: 0
             margins: Theme.space2
             focus: true
-            closePolicy: T.Popup.CloseOnPressOutside | T.Popup.CloseOnPressOutsideParent
+            // CloseOnEscape keeps the window's own Esc off while the picker is open (in Settings it goes back).
+            closePolicy: T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutside | T.Popup.CloseOnPressOutsideParent
 
             onAboutToShow: {
                 const bottom = root.trigger.mapToItem(null, 0, root.trigger.height).y

@@ -83,8 +83,8 @@ impl Platform for MacOS {
 
     /// The app draws to the window's top edge; the title bar keeps only its buttons, as in
     /// Apple's own apps.
-    fn content_under_title_bar(&self) -> bool {
-        true
+    fn title_bar(&self) -> super::TitleBar {
+        super::TitleBar::SystemButtons
     }
 
     /// The person's choice in System Settings › Desktop & Dock, read at each double click.
@@ -96,13 +96,13 @@ impl Platform for MacOS {
         }
     }
 
-    /// The title bar draws no title over the app (`window_chrome.mm`).
+    /// The title bar draws no title over the app (`window_chrome_macos.mm`).
     fn prepare_main_window(&self, engine: std::pin::Pin<&mut cxx_qt_lib::QQmlApplicationEngine>) {
-        ffi::hyperbox_app_follow_title_bar(engine);
+        ffi::hyperbox_app_window_chrome_follow(engine);
     }
 
     fn title_bar_changed(&self) {
-        ffi::hyperbox_app_apply_title_bar();
+        ffi::hyperbox_app_window_chrome_apply();
     }
 
     fn compose_word(&self) -> &'static str {

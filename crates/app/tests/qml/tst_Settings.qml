@@ -51,6 +51,7 @@ Item {
     Main { id: main }
     // The file the composer reads Undo send from at each send.
     Settings { id: composeFile; location: AppInfo.settingsFile; category: "compose" }
+    Settings { id: lookFile; location: AppInfo.settingsFile; category: "appearance" }
     // Found once when its page shows, never a binding: a binding that walks the item tree runs the
     // walk again on every change of any `visible` or `children` it read, so each page change took
     // seconds (the test took 151 s and the runner killed it at 90 s).
@@ -106,20 +107,20 @@ Item {
                   main.requestActivate()
                   events.keyClick(Qt.Key_J, Qt.NoModifier, -1)
                   check(test.shell.listPane.currentIndex === row, "J does not move the hidden list")
-                  check(test.pages.layoutControl.value === "classic", "Classic is the default layout")
+                  check(test.pages.styleControl.value === "classic", "Classic is the default style")
                   check(!Theme.islands, "classic draws no islands")
-                  test.click(test.find(test.pages.layoutControl, "Islands"))
+                  test.click(test.find(test.pages.styleControl, "Islands"))
               } },
             { what: "Islands applies at once", until: () => Theme.islands,
               then: () => {
-                  check(test.settings.appearance.layout === "islands", "the layout is kept")
+                  check(test.settings.appearance.layout === "islands", "the style is kept")
                   check(Theme.navGround === Theme.chrome, "the navigation sits on the chrome")
                   check(Qt.colorEqual(Theme.chrome, Theme._palette.chrome), "islands read the island chrome")
-                  test.click(test.find(test.pages.layoutControl, "Inverted"))
+                  test.click(test.find(test.pages.styleControl, "Inverted"))
               } },
             { what: "Inverted applies at once", until: () => Theme.inverted,
               then: () => {
-                  check(test.settings.appearance.layout === "inverted", "the layout is kept")
+                  check(test.settings.appearance.layout === "inverted", "the style is kept")
                   check(Theme.islands, "inverted islands are islands")
                   test.click(test.find(test.pages.themeControl, "Dark"))
               } },
@@ -128,15 +129,39 @@ Item {
             { what: "Dark inverted islands", until: () => Theme.current === "system-dark",
               then: () => {
                   check(Theme.chrome.hslLightness > Theme.island.hslLightness, "inverted: the chrome is lighter than the island")
-                  test.click(test.find(test.pages.layoutControl, "Islands"))
+                  test.click(test.find(test.pages.styleControl, "Islands"))
               } },
             { what: "Dark islands", until: () => !Theme.inverted && Theme.islands,
               then: () => {
                   check(Theme.chrome.hslLightness < Theme.island.hslLightness, "islands: the chrome is darker than the island")
+                  check(test.pages.layoutControl.value === "right" && test.shell.beside, "Right is the default layout")
+                  test.click(test.find(test.pages.layoutControl, "Bottom"))
+              } },
+            { what: "Bottom applies at once", until: () => test.shell.below,
+              then: () => {
+                  check(test.settings.appearance.readingPane === "bottom", "the layout is kept")
+                  test.click(test.find(test.pages.layoutControl, "Right"))
+              } },
+            { what: "Right again", until: () => test.shell.beside,
+              then: () => {
                   test.click(test.find(test.pages.themeControl, "Light"))
               } },
             { what: "Light again", until: () => Theme.current === "system-light",
               then: () => {
+                  const counts = test.named("sidebarCounts")
+                  check(counts.value === "new" && !test.shell.countUnread, "New mail is the default count")
+                  test.click(counts.trigger)
+              } },
+            { what: "the Sidebar counts list opens", until: () => test.named("sidebarCounts").list?.opened,
+              then: () => test.click(test.find(test.named("sidebarCounts").list.contentItem, "All unread mail")) },
+            { what: "All unread mail reaches the sidebar and the file at once",
+              until: () => test.shell.countUnread && lookFile.value("sidebarCounts", "") === "unread" && !test.named("sidebarCounts").list.visible,
+              then: () => {
+                  check(test.shell.sidebarTotal === test.shell.unreadTotal, "the sidebar counts unread threads")
+                  // A value from another version.
+                  test.settings.appearance.sidebarCounts = "other"
+                  check(test.named("sidebarCounts").value === "new" && !test.shell.countUnread, "an unknown value is New mail")
+                  test.settings.appearance.sidebarCounts = "new"
                   check(test.pages.densityControl.value === "compact", "Compact is the default density")
                   test.click(test.find(test.pages.densityControl, "Comfortable"))
               } },
@@ -324,6 +349,7 @@ Item {
                   test.settings.appearance.mode = "system"
                   test.settings.appearance.density = "compact"
                   test.settings.appearance.layout = "classic"
+                  test.settings.appearance.readingPane = "right"
                   main.requestActivate()
                   test.kept = test.settings
                   events.keyClick(Qt.Key_Escape, Qt.NoModifier, -1)

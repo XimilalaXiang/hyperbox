@@ -17,8 +17,8 @@ use serde_json::{Map, Value};
 
 use crate::Error;
 use crate::audit::{
-    self, DOT_SEPARATION, DOTS, PICKED, Palette, RULES, SEND_EDGES, SEND_TINT, STATE_STEPS, STATUS,
-    STATUS_PAIR_SEPARATION, STATUS_SEPARATION, ThemeColors,
+    self, CODE, DOT_SEPARATION, DOTS, PICKED, Palette, RULES, SEND_EDGES, SEND_TINT, STATE_STEPS,
+    STATUS, STATUS_PAIR_SEPARATION, STATUS_SEPARATION, ThemeColors,
 };
 use crate::color::{Oklch, Vision, contrast, delta_e, over};
 use crate::model::Tokens;
@@ -72,6 +72,9 @@ pub struct SystemTheme {
 enum Role {
     /// Takes the accent hue.
     Accent,
+    /// The colors of raw mail: turn with the accent, and stay colorful enough to tell apart on a
+    /// desktop with a gray accent.
+    Code,
     /// Account colors, status colors and the star: keep their meaning; account and status colors
     /// turn only to stay apart.
     Fixed,
@@ -88,6 +91,8 @@ fn role(token: &str) -> Role {
         Role::Copy
     } else if ACCENT.contains(&token) {
         Role::Accent
+    } else if CODE.contains(&token) {
+        Role::Code
     } else if ["cal-1-", "cal-2-", "cal-3-", "cal-4-"]
         .iter()
         .any(|prefix| token.starts_with(prefix))
@@ -118,6 +123,10 @@ const ACCENT: [&str; 7] = [
     "cal-on-today",
 ];
 
+/// How far the accent's chroma scales the chroma of the raw mail colors: below the first they look
+/// the same as each other, above the second they shout over the text.
+const CODE_CHROMA: (f64, f64) = (0.7, 1.35);
+
 /// Tokens that are another token at an alpha of their own: the send edges, seal and halo show the
 /// accent, and the failed edge and the failed banner's tint show danger.
 const COPIES: [(&str, &str); 6] = [
@@ -143,7 +152,7 @@ pub fn system_theme(
     scheme: Scheme,
     desktop: &DesktopColors,
 ) -> Result<SystemTheme, Error> {
-    build(tokens, scheme, desktop, 0.0)
+    build(tokens, scheme, desktop, None, 0.0)
 }
 
 /// Grounds and lines: the tokens that move together when a theme keeps its source's ground lightness.
@@ -166,11 +175,13 @@ pub(crate) fn is_ground(token: &str) -> bool {
 }
 
 /// The engine: the System palette moved to `desktop`'s hues, with every ground and line moved by
-/// `ground_shift` in lightness (0 keeps the designed steps), then the contrast repairs.
+/// `ground_shift` in lightness (0 keeps the designed steps), then the contrast repairs. `code` holds
+/// the scheme's own raw mail colors, which take the place of the turned ones before the repairs.
 pub(crate) fn build(
     tokens: &Tokens,
     scheme: Scheme,
     desktop: &DesktopColors,
+    code: Option<[Oklch; 4]>,
     ground_shift: f64,
 ) -> Result<SystemTheme, Error> {
     let sample = tokens.colors(scheme.theme_id())?;
@@ -179,7 +190,7 @@ pub(crate) fn build(
 
     // Start from the sample System palette where the desktop gives the color, else the base theme.
     let given = |role| match role {
-        Role::Accent => desktop.accent.is_some(),
+        Role::Accent | Role::Code => desktop.accent.is_some(),
         Role::Neutral | Role::CalendarAccount => desktop.neutral.is_some(),
         Role::Fixed | Role::Copy => false,
     };
@@ -201,6 +212,11 @@ pub(crate) fn build(
         let moved = match (role(name), desktop.accent, desktop.neutral) {
             (Role::Accent, Some(accent), _) => Oklch {
                 c: v.c * (accent.c / sample_accent.c).min(2.5),
+                h: (v.h + accent.h - sample_accent.h).rem_euclid(360.0),
+                ..v
+            },
+            (Role::Code, Some(accent), _) => Oklch {
+                c: v.c * (accent.c / sample_accent.c).clamp(CODE_CHROMA.0, CODE_CHROMA.1),
                 h: (v.h + accent.h - sample_accent.h).rem_euclid(360.0),
                 ..v
             },
@@ -240,6 +256,9 @@ pub(crate) fn build(
         }
     }
 
+    for (token, color) in CODE.iter().zip(code.into_iter().flatten()) {
+        colors.insert(token.to_string(), color.into_gamut().to_string());
+    }
     for token in ["accent", "accent-solid", "accent-on-soft"] {
         repair(&mut colors, token, dark)?;
     }
@@ -776,6 +795,29 @@ mod tests {
         );
     }
 
+    /// Raw mail follows the theme: its colors turn by as much as the accent does, on every theme.
+    #[test]
+    fn code_colors_turn_with_the_accent() {
+        let tokens = tokens();
+        for scheme in Scheme::ALL {
+            let at = |hue: f64| {
+                let desktop = DesktopColors {
+                    accent: Some(Oklch::new(0.66, 0.1, hue)),
+                    neutral: None,
+                };
+                system_theme(&tokens, scheme, &desktop).unwrap().colors
+            };
+            let (a, b) = (at(20.0), at(110.0));
+            for token in CODE {
+                let turn = Palette(&b).get(token).unwrap().h - Palette(&a).get(token).unwrap().h;
+                assert!(
+                    (turn.rem_euclid(360.0) - 90.0).abs() < 0.5,
+                    "{scheme:?} {token} turned {turn}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn gray_desktop_changes_today_and_preserves_calendar_account_hues() {
         let tokens = tokens();
@@ -890,6 +932,7 @@ mod tests {
                     let seed = Seed {
                         accent: Some(Oklch::new(0.6, 0.15, f64::from(hue))),
                         neutral: Some(Oklch::new(ground, 0.03, f64::from(hue))),
+                        code: None,
                         tokens: BTreeMap::new(),
                     };
                     let made = make(&tokens, scheme, &seed).unwrap();

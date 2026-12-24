@@ -52,6 +52,7 @@ impl Appearance {
     /// lightness (the engine keeps it as the ground of the version it fits, as far as AAA allows).
     pub fn seed(&self) -> hyperbox_tokens::theme::Seed {
         hyperbox_tokens::theme::Seed {
+            code: None,
             accent: self.accent.map(Oklch::from_srgb),
             neutral: self.neutral.map(Oklch::from_srgb),
             tokens: Default::default(),

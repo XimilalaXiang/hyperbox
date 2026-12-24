@@ -26,7 +26,7 @@ The owner starts one session (thread) per task. The session does the whole task 
 2. **Claim a slot**: in the project root run `git pull --ff-only`, then `python3 tools/slot.py claim <type>/<short-name>` (`<type>/hyperbox-N-<name>` for a Plane work item). Work only in the printed path. The project root stays on `main` at `origin/main`: never edit, commit, switch branches or build there. Make no other worktree.
 3. **Work** with `tools/hb.py` (see **Build and test**).
 4. **Test the feature**: drive the real feature in the running app (`hb.py run`, the demo) or with the real tools it uses, in the states you touched. Then run `python3 tools/hb.py gate`.
-5. **Merge**: every task ends in a merged PR, a small fix too. Commit, push the branch, open the PR to `main`, and run `gh pr merge --auto --merge`. CI runs the gate on the PR merged onto `main`; GitHub merges only when `ci-ok` passes (`docs/ci.md`). Do not wait for CI: watch the PR if your tools can, then end your turn. If GitHub reports a conflict, merge `origin/main` into the branch. A PR that CI sends back is still your task: read its log, fix, push. Do not merge when the work is not finished, a check failed, or a decision for the owner is open: report and wait.
+5. **Merge**: every task ends in a merged PR, a small fix too. Commit, push the branch, open the PR to `main`, and run `gh pr merge --auto --merge`. A PR that changes the UI shows screenshots of what changed, in the dark and the light theme, from the demo or a capture (never real mail): name the files in the body and add each with `gh pr edit <N> --body-file <file> --attach <png>`. CI runs the gate on the PR merged onto `main`; GitHub merges only when `ci-ok` passes (`docs/ci.md`). Do not wait for CI: watch the PR if your tools can, then end your turn. If GitHub reports a conflict, merge `origin/main` into the branch. A PR that CI sends back is still your task: read its log, fix, push. Do not merge when the work is not finished, a check failed, or a decision for the owner is open: report and wait.
 6. **After the merge**: set the Plane work item to Done (if any). In the background run `python3 tools/slot.py warm` and `python3 tools/disk_clean.py --apply`.
 7. **Report**: the PR link, the command that opens this version (`cd <slot> && python3 tools/hb.py run`), what to look at, and each open question. A change the owner wants after the merge is a new PR.
 
@@ -53,6 +53,11 @@ A review, when the change needs one, runs in the same slot (`slot.py join <branc
 - Any build, test or CI step that takes more than one minute is a problem: report it to the owner.
 - **Dev profile**: a debug build is the `Devel` profile (app ID `email.hyperbox.Hyperbox.Devel`, its own data, settings and keyring). Code that names the app ID, a data, config or cache folder, Qt's organization or a keyring name uses `hyperbox_core::profile`, never a literal.
 - Test copies of the app run only with the demo or a scratch home. Never run one on the desktop's session bus: QML tests and captures use a private D-Bus, `hb.py run` and `pr.py` a filtered one.
+
+## Windows on Hetzner
+- For a Windows test, agents use a cloud machine, not the owner's PC: on agent-env, `hb-win up` makes a Windows Server 2025 server from the golden snapshot (about 1 minute), `ssh win-cloud` reaches it (user `hb`, PowerShell, a desktop session that signs in by itself), and `hb-win down` deletes it. `hb-win status` lists it.
+- Always run `hb-win down` at the end of the task, also when the task fails. Never leave one running: it costs money each hour, and a cron job deletes any test server older than 6 hours.
+- Build on agent-env (`docs/release.md` › Windows), copy with `scp`, and start GUI work in the desktop session with a scheduled task (`docs/agents/windows.md`).
 
 ## Disk
 Run `python3 tools/disk_clean.py --apply` without asking at session start, after each merge, before you start builders, and when `df -h /home` shows less than 100 GB free. It never touches the main checkout, a busy worktree, uncommitted work or unmerged commits (run it without `--apply` to see the plan). Delete your own scratch files when you finish. Report what was freed.

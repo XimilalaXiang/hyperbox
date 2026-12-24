@@ -7,7 +7,7 @@ import "../../../ui/tests/support"
 // (WheelInput): on a wide window a swipe walks the history with a BackChevron that arms at
 // gesture-commit and runs the history step on release; a short slow one does nothing; with no
 // history that way the chevron never arms. On a compact window a swipe on the thread page goes
-// back to the list; a short slow one keeps the thread.
+// back to the list; a short slow one keeps the thread. Full view swipes the same on a wide window.
 Item {
     id: test
     readonly property bool busy: driver.busy
@@ -38,9 +38,15 @@ Item {
     function stills() { return find(shell, i => i.dragging !== undefined && i.settling !== undefined, true) }
     function check(ok, message) { if (!ok) console.error("FAIL: " + message) }
 
-    // Over the reader. `count` updates of `dx` finger px 10 ms apart (each 2.5 × dx content px),
+    function rowSwipe() { return find(shell.listPane, i => i.objectName === "rowSwipe", true) }
+
+    // Over the reader, or over `over`. `count` updates of `dx` finger px 10 ms apart (each 2.5 × dx content px),
     // the end `pause` ms after the last one.
-    function at() { return shell.readerPane.mapToItem(null, shell.readerPane.width / 2, shell.readerPane.height / 2) }
+    property Item over: null
+    function at() {
+        const item = over ?? shell.readerPane
+        return item.mapToItem(null, item.width / 2, item.height / 2)
+    }
     function begin() { const p = at(); WheelInput.sendAt(p.x, p.y, 0, 0, 0, 0, Qt.ScrollBegin, true, 0, clock) }
     function moves(dx, count) {
         const p = at()
@@ -122,6 +128,28 @@ Item {
             { what: "the Back button goes to the list", until: () => shell.page === 1, then: () => {
                 shell.width = 1280
             } },
+            { what: "the wide window has both panes", until: () => !shell.paged && !!row("Your weekly digest"), then: () => {
+                click(row("Your weekly digest"))
+                shell.toggleFullView()
+            } },
+            { what: "full view shows the thread", until: () => shell.page === 2 && shell.fullView && !stills().visible, then: () => {
+                begin()
+                moves(4, countFor(0.5))
+                end(200)
+            } },
+            { what: "a swipe goes back to the list in full view", until: () => shell.page === 1 && !stills().visible, then: () => {
+                check(shell.fullView && shell.listPane.visible && !shell.readerPane.visible, "the list has the window")
+                test.over = row("Your weekly digest")
+                begin()
+                moves(-4, 12)
+                end(200)
+            } },
+            { what: "a swipe on a row of the wide list shows its actions", until: () => rowSwipe().open, then: () => {
+                check(rowSwipe().row?.subject === "Your weekly digest" && rowSwipe().offset < 0, "Archive and Delete show")
+                check(shell.page === 1, "the page stays")
+                rowSwipe().close()
+                shell.toggleFullView()
+            } }
         ]
     }
 }

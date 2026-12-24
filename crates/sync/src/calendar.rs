@@ -947,7 +947,11 @@ async fn refresh(worker: &Worker, source: &dyn CalendarSource) -> Result<Option<
                 cp.continuation = None;
                 cp.seen.clear();
             }
-            Err(Error::Rejected(_) | Error::NotFound(_) | Error::CursorExpired(_)) => {
+            Err(error @ (Error::Rejected(_) | Error::NotFound(_) | Error::CursorExpired(_))) => {
+                log::warn!(
+                    "account {}: a calendar failed to refresh: {error}",
+                    account.0
+                );
                 fail(&mut cp, remote);
             }
             // A 5xx in the middle of a page set keeps the staged pages and the position of the

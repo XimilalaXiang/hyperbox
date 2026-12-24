@@ -51,6 +51,9 @@ mod id_token;
 mod issuers;
 #[cfg(target_os = "macos")]
 mod keychain;
+// The tests run on every Unix, so CI on Linux runs them.
+#[cfg(any(target_os = "macos", all(test, unix)))]
+mod keychain_vault;
 mod loopback;
 mod oauth;
 mod pkce;

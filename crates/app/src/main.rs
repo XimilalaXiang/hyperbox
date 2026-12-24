@@ -122,6 +122,8 @@ fn main() {
         }
         hyperbox::platform_qml::qobject::hyperbox_app_exit_on_failed_load(engine.as_mut());
         engine.as_mut().load(&QUrl::from(MAIN_QML));
+        #[cfg(unix)]
+        hyperbox::graphics::watch(engine.as_mut());
         platform.prepare_main_window(engine.as_mut());
         if let Some(primary) = &instance {
             primary.watch(engine);
@@ -138,6 +140,10 @@ fn main() {
         hyperbox::analytics::quit();
     }
     hyperbox::diagnostics::ended();
+    #[cfg(unix)]
+    if code == hyperbox::graphics::FAILED {
+        hyperbox::graphics::restart_in_software();
+    }
     #[cfg(feature = "updater")]
     hyperbox::updater::apply_on_quit();
     hyperbox::updates::after_quit();

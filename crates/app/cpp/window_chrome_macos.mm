@@ -2,6 +2,7 @@
 
 #include <QtCore/QPointer>
 #include <QtGui/QWindow>
+#include <QtQml/QQmlApplicationEngine>
 
 #import <AppKit/AppKit.h>
 
@@ -10,15 +11,17 @@
 #error "build with -fobjc-arc"
 #endif
 
+// The title bar stays over the app's content and shows only its buttons: the title text is hidden
+// while the window has Qt::ExpandedClientAreaHint.
 static QPointer<QWindow> mainWindow;
 
-void hyperbox_app_follow_title_bar(QQmlApplicationEngine &engine)
+void hyperbox_app_window_chrome_follow(QQmlApplicationEngine &engine)
 {
     mainWindow = qobject_cast<QWindow *>(engine.rootObjects().value(0));
-    hyperbox_app_apply_title_bar();
+    hyperbox_app_window_chrome_apply();
 }
 
-void hyperbox_app_apply_title_bar()
+void hyperbox_app_window_chrome_apply()
 {
     if (!mainWindow)
         return;

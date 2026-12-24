@@ -30,6 +30,9 @@ T.Control {
     Accessible.role: Accessible.Grouping
     Accessible.name: qsTr("Reply")
 
+    // The buttons at its end (ReaderPane.places).
+    function trails() { return [{ item: endButtons, x: endButtons.mapToItem(root, 0, 0).x, y: 0, height }] }
+
     background: Surface {
         implicitHeight: 44
         level: Theme.shadow.card
@@ -66,6 +69,7 @@ T.Control {
         }
 
         RowLayout {
+            id: endButtons
             Layout.fillWidth: false
             spacing: 2
             Button {

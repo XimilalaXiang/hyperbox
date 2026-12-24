@@ -2,7 +2,7 @@ import QtQuick
 import Hyperbox.Ui
 
 // Run by crates/app/tests/qml.rs. The list's resize handle: arrow steps, limits, reset, and the
-// list following its chosen width.
+// list following its chosen width; and the same handle under the list (`readerBelow`), for its height.
 Item {
     function check(ok, what) {
         if (!ok) console.error("FAIL: " + what)
@@ -88,6 +88,36 @@ Item {
         onTriggered: {
             check(list.width === 1100 - Theme.railWidth - Theme.readerWidthMin, "the list shows what fits, got " + list.width)
             check(list.paneWidth === list.width, "the stored width snaps to the width on screen, got " + list.paneWidth)
+        }
+    }
+
+    ListPane {
+        id: above
+        width: 900
+        height: chosenHeight
+        resizable: true
+        readerBelow: true
+        maximumHeight: 500
+        title: "Unified Inbox"
+    }
+    Timer {
+        running: true
+        interval: 50
+        onTriggered: {
+            const handles = []
+            const collect = item => { for (const c of item.children) { if (c.moveTo && c.reset && c.visible) handles.push(c); collect(c) } }
+            collect(above)
+            check(handles.length === 1 && handles[0].horizontal, "a list above the reader shows only the handle on its bottom border")
+            const handle = handles[0]
+            check(above.height === above.defaultHeight, "the list starts at its default height, got " + above.height)
+            handle.moveTo(above.height + handle.step)
+            check(above.height === above.defaultHeight + 16, "Down makes the list 16 px higher, got " + above.height)
+            handle.moveTo(10000)
+            check(above.height === 500, "the height stops at the most the screen gives, got " + above.height)
+            handle.moveTo(0)
+            check(above.height === above.minimumHeight && above.minimumHeight > 0, "the height stops at the least, got " + above.height)
+            handle.reset()
+            check(above.height === above.defaultHeight, "reset returns to the default height, got " + above.height)
         }
     }
 }

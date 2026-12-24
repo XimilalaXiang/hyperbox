@@ -54,8 +54,8 @@ pub(super) async fn message_file(s: &Service, meta: &MessageMeta) -> Result<Valu
     .map_err(|e| Error::Storage(e.to_string()))
 }
 
-/// The file name of an attached message: its subject, else "message", with `.eml`.
-fn eml_name(subject: &str) -> String {
+/// The file name of a message: its subject, else "message", with `.eml`.
+pub(crate) fn eml_name(subject: &str) -> String {
     let subject = subject.replace(['/', '\\'], "-");
     let name = match subject.trim() {
         "" => "message".to_string(),
@@ -65,7 +65,7 @@ fn eml_name(subject: &str) -> String {
 }
 
 /// Writes `data` to a new file only this user can read, in a new private folder.
-fn private_file(name: &str, data: &[u8]) -> std::io::Result<PathBuf> {
+pub(crate) fn private_file(name: &str, data: &[u8]) -> std::io::Result<PathBuf> {
     let dir = crate::attachment_files::open_dir(&Uuid::new_v4().to_string())?;
     let path = dir.join(hyperbox_sync::safe_name(name));
     hyperbox_core::private_fs::file_options()

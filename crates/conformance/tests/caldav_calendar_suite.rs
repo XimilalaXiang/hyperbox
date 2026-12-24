@@ -923,3 +923,48 @@ async fn non_webdav_sync_collection_answer_without_supported_report_set_falls_ba
     assert_eq!(run.titles(), titles(&[("a", "A")]));
     run.stop().await;
 }
+
+/// A Mail.ru-like CalDAV server omits `DAV:supported-report-set` and `DAV:sync-token`,
+/// advertises `getctag`, and answers 404 to `REPORT sync-collection`. The initial probe falls
+/// back to `getctag` and `PROPFIND Depth 1`, so events sync, unchanged refreshes skip
+/// `multiget`, and later edits and deletions land.
+#[tokio::test]
+async fn mailru_404_sync_collection_without_supported_report_set_syncs_and_removes_deletions() {
+    let f = CalDavFixture::fastmail().await;
+    let now = now_ms();
+    let far = calendar_window(now).unwrap().end_ms + 30 * DAY_MS;
+    f.personal(|c| {
+        c.sync_collection = false;
+        c.ctag = true;
+        c.supported_reports = None;
+        c.sync_response = Some((
+            404,
+            r#"{"title":"not found","type":"caldav"}"#.into(),
+            "application/json",
+        ));
+    });
+    f.put("a", "A", now + DAY_MS);
+    f.put("b", "B", now + DAY_MS);
+    f.put("far", "Far", far);
+    let mut run = Run::start(&f).await;
+    run.refreshed().await;
+    assert_eq!(
+        run.titles(),
+        titles(&[("a", "A"), ("b", "B"), ("far", "Far")])
+    );
+
+    // Unchanged ctag: no new multiget and no extra sync-collection probe.
+    let multigets = asked(&f, "calendar-multiget").await;
+    let syncs = asked(&f, "sync-collection").await;
+    assert!(syncs >= 1);
+    run.refresh().await;
+    assert_eq!(asked(&f, "calendar-multiget").await, multigets);
+    assert_eq!(asked(&f, "sync-collection").await, syncs);
+
+    // A change bumps the ctag; the fallback listing brings the edit and removes the deletion.
+    f.delete("far");
+    f.put("b", "B2", now + DAY_MS);
+    run.refresh().await;
+    assert_eq!(run.titles(), titles(&[("a", "A"), ("b", "B2")]));
+    run.stop().await;
+}

@@ -26,11 +26,12 @@ Rectangle {
     border.color: Theme.line
     Accessible.ignored: true
 
-    // Sample the cached photo directly, without an offscreen mask per row.
+    // Sample the cached photo directly, without an offscreen mask per row. Without shaders the
+    // initials stay.
     Loader {
         id: photo
         anchors.fill: parent
-        active: root.photoSource.toString().length > 0
+        active: Graphics.shaders && root.photoSource.toString().length > 0
         sourceComponent: Item {
             readonly property bool ready: image.status === Image.Ready
             Image {

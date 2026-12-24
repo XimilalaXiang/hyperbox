@@ -7,8 +7,8 @@ import "../../../ui/tests/support"
 // Run by crates/app/tests/qml.rs. Settings › Appearance › Text › Font (artboard FontPicker): the
 // trigger opens a picker with its search field focused; Geist (Default) and System font come
 // first, then the computer's families; typing filters them, Down moves the current row and the
-// preview follows it, Enter picks; Esc closes with no change. A saved family that is gone is
-// `missing`. The text scale reaches every text style.
+// preview follows it, Enter picks; Esc closes with no change, and the window's own Esc does not
+// run. A saved family that is gone is `missing`. The text scale reaches every text style.
 Item {
     id: test
     width: 700
@@ -19,6 +19,9 @@ Item {
         if (!ok) console.error("FAIL: " + what)
     }
     TestEvent { id: events }
+    // The window behind the picker has an Esc of its own, as Settings has.
+    property int windowEscapes: 0
+    Shortcut { sequence: "Esc"; onActivated: test.windowEscapes++ }
 
     property string chosen: ""
     property int activations: 0
@@ -70,10 +73,12 @@ Item {
                   check(r.length > 2, "the computer's families follow: " + r.length)
                   check(test.picker.currentIndex === 0, "the current row is the value")
                   events.keyClick(Qt.Key_Escape, Qt.NoModifier, -1)
+                  check(test.windowEscapes === 0, "Esc is the picker's, not the window's")
               } },
             { what: "Esc closes with no change", until: () => !test.picker.visible,
               then: () => {
                   check(test.activations === 0, "Esc picks nothing")
+                  check(choice.trigger.activeFocus, "the focus is back on the trigger")
                   events.keyClick(Qt.Key_Down, Qt.NoModifier, -1)
               } },
             { what: "typing filters; Down moves the preview", until: () => test.picker.opened,

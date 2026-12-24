@@ -93,3 +93,8 @@ QString hyperbox_app_file_mime(const QString &path)
 {
     return QMimeDatabase().mimeTypeForFile(path).name();
 }
+
+void hyperbox_app_copy_text(const QString &text)
+{
+    QGuiApplication::clipboard()->setText(text);
+}

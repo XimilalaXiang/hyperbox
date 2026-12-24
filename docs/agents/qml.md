@@ -16,6 +16,8 @@ Each lesson cost an agent time once. The rule comes first, then the reason.
 - A `T.TextArea` sets `implicitHeight: contentHeight`, or it keeps the height of one line and draws only that line.
 - A TextEdit updates its `contentHeight` in its own polish. Code that changes the document outside typing calls the TextEdit's `updateSize` at once (`RichTextFormatter::updateSize`), or a layout beside it makes a binding loop.
 - `crates/ui/tests/support/LayoutAudit.qml` prints what is wrong in a window's layout.
+- A non-visual `Item` helper declared in a component whose children go to a layout (AppFrame) sets `parent` to the root: else it takes a grid cell. A row of a GridLayout with only empty spanned cells also takes a part of the height.
+- Never bind an anchor offset to a size or padding that the same item's layout computes late: Qt reports a binding loop on the offset.
 
 ## Bindings
 - Never bind a part's size to the `truncated` of a text in the same row: the layout's polish loops on the GUI thread and the app freezes. Change such a count in steps, with room to spare (`SidebarGroup` `colors.fit`), and test it across the edge (`tst_SidebarGroupColors`).
@@ -24,6 +26,7 @@ Each lesson cost an agent time once. The rule comes first, then the reason.
 - A Behavior with a direction-dependent duration races its own bindings. For "instant in, eased out", compute the duration from the Behavior's `targetValue` (`Switch.qml`), or use a State with a one-way Transition (`Attachment.qml`).
 - A Popup is not an Item. A property that can hold a sheet or a dialog is a `QtObject`, not `Item`.
 - In a Popup, `parent` is the window's overlay, so `anchor: parent` in a Popover places it off the screen. Anchor a Popover to the control that opens it.
+- A signal or property cannot be named `left`, `right`, `top` or `bottom` on an Item: the anchor lines have these names.
 
 ## Making parts and keeping them
 - A Popup (ToolTip, Menu, Drawer) makes its `contentItem` and `background` when the popup is made, not when it opens. A part that every control holds goes in a Loader with `active: control.visible`; a costly hidden part is made only while visible.
@@ -38,6 +41,8 @@ Each lesson cost an agent time once. The rule comes first, then the reason.
 - Never bind a ListView's `section.property` to state that changes with the mailbox: Qt 6.12 walks freed rows and crashes. `ListPane` keeps `"group"`, and the model gives every row an empty group when the view has none.
 - Lists set `reuseItems: true`. Text is `Text.NativeRendering` (through `Label`); `CurveRendering` costs 4 to 6 ms per frame in moving lists.
 - The kit `Select` makes its list on the first open: `select.list` is null until then.
+- A window that unloads its content with a list on show sets the list's `model` to null first (`OriginalWindow.unload`). The list goes a turn later, and with rows still to make it warns "Cannot create delegate" now and then.
+- Rich text with a fixed `line-height` puts the glyphs at the foot of the line; `Label` puts them in its middle, as CSS does. Text beside a `Label` moves up by half of the free space (`SourceView.lift`).
 
 ## Animations
 - An animation in a hidden part still runs and makes the render loop sync on every vsync (the app idled at 24% CPU). Every animation's `running` includes the part's `visible` (as `Spinner` and `ProgressLine` do). Count running animations through each object's `data` (`tst_SkeletonHidden`).
@@ -47,6 +52,11 @@ Each lesson cost an agent time once. The rule comes first, then the reason.
 - Never give a Behavior an `OpacityAnimator` with a zero duration: it never writes its end value back. Use a `NumberAnimation` for a fade that can be instant, and test the drawn `opacity` (`tst_ScrollBarReach`).
 - A Shape whose dash pattern or offset changes re-strokes on the CPU and polishes on every frame.
 - Never gate Send, Undo or archive on an animation: motion plays alongside. Use the app motion tokens.
+- To animate a change of layout, change the layout once and move pictures of the old and new pages with transforms and opacity (`PaneMotion`): a layout pass in each frame does not fit 4.17 ms. An element that shows before and after goes from its old place to its new one: the pane tells its parts with `places()`, and `ListMorph` and `ReaderMorph` cut them out of the pictures. Two whole pictures that fade over each other look like a mistake.
+- A pane that opens or closes uses the sidebar's motion: `Theme.duration.slow` with `Theme.easing.standard`. A motion that ends in a picture must have the same pixels as the real page: compare its last frame with the page at rest, because a line 1 px off shows as a jump.
+- A `ShaderEffectSource` whose combined opacity is under 0.001 takes no picture, because Qt skips the item. Keep it at 0.004 until it shows, and do not nest two of these. With `live: false` its picture can come a frame late: wait for `scheduledUpdateCompleted` before the source changes, do not count frames.
+- Opacity applies to each node of an item, so a ground and a picture that fade together dim what is under them. Give the item `layer.enabled` for the fade.
+- A `Popup` goes to its new place after its parent changes. Calculate a correction from the parent, not from where the popup is on the screen.
 
 ## Scrolling and input
 - Qt's Flickable turns each wheel notch into a kinetic flick. Use `WheelScroller` (Hyperbox.Ui foundation). Its WheelHandler needs `acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad` (Wayland touchpad events are synthesized-by-system).

@@ -49,8 +49,21 @@ Item {
         }
         return null
     }
+    // The refused card, its note faded in (at its start the note is there at opacity 0) and the page
+    // at its end.
+    function noted() {
+        const card = cardOf(sent)
+        return card?.status === "failed" && control(card, "Edit") !== null && Math.abs(flick.contentY - endOfPage()) < 1
+    }
     function endOfPage() { return Math.max(flick.originY, flick.originY + flick.contentHeight - flick.height) }
 
+    // The send's step just after the reader took a new size.
+    property string stepAtDrag
+    Connections {
+        target: shell.readerPane
+        enabled: test.stepAtDrag === "none"
+        function onWidthChanged() { Qt.callLater(() => test.stepAtDrag = test.compose.stage.plays[String(test.sent.key)]?.step ?? "") }
+    }
     property var log: []
     property var at: ({})
     Connections {
@@ -94,15 +107,14 @@ Item {
                   test.sent = test.newest()
                   Composer.retry(test.sent.outbox)
               } },
-            { what: "the server refuses it: the card says Not sent, with its note", timeout: 8000,
-              until: () => test.cardOf(test.sent)?.status === "failed" && !test.cards.busy && test.log.includes("restate@" + test.sent.key),
+            { what: "the server refuses it: the card says Not sent, with its note, and the reader keeps its end", timeout: 8000,
+              until: () => test.noted() && !test.cards.busy && test.log.includes("restate@" + test.sent.key),
               then: () => {
                   test.card = test.cardOf(test.sent)
                   test.check(test.card.edge === "failed", "the failed edge, got " + test.card.edge)
                   test.check(test.card.banner !== null, "the note shows")
                   test.check(test.card.opacity === 1 && JSON.stringify(test.card.pinned) === "{}", "the card shows its record")
                   test.check(test.control(test.card, "Try again") !== null, "the note offers Try again")
-                  test.check(Math.abs(test.flick.contentY - test.endOfPage()) < 1, "the reader kept its end as the note came")
                   const edit = test.control(test.card, "Edit")
                   test.check(edit !== null, "the note offers Edit")
                   test.editAt = Date.now()
@@ -122,15 +134,15 @@ Item {
                   reply.editor.forceActiveFocus()
                   test.key(Qt.Key_Return, Qt.ControlModifier)
               } },
-            // A window that changes size during Edit's fade ends it: the box keeps what the
-            // person typed in it meanwhile.
+            // A drag of the divider between the list and the reader during Edit's fade ends it: the
+            // box keeps what the person typed in it meanwhile.
             { what: "sent again; Send now", until: () => test.newest()?.key !== test.sent.key && test.newest()?.shown === "pending" && toast.opened,
               then: () => {
                   test.sent = test.newest()
                   Composer.retry(test.sent.outbox)
               } },
             { what: "refused again", timeout: 8000,
-              until: () => test.cardOf(test.sent)?.status === "failed" && !test.cards.busy && test.log.includes("restate@" + test.sent.key),
+              until: () => test.noted() && !test.cards.busy && test.log.includes("restate@" + test.sent.key),
               then: () => {
                   // A slow fade (800 ms), so a loaded machine's steps catch it.
                   test.click(test.control(test.cardOf(test.sent), "Edit"))
@@ -140,13 +152,14 @@ Item {
                   test.editKey = compose.replyState.key
                   reply.editor.insert(reply.editor.length, " Also 10.")
                   test.typed = reply.editor.getText(0, reply.editor.length)
-                  test.Window.window.width = 1270
+                  test.stepAtDrag = "none"
+                  shell.listPane.paneWidth = shell.listPane.width + 40
               } },
             { what: "the box keeps its text", until: () => compose.stage.idle && test.cardOf(test.sent) === null && compose.replying, then: () => {
+                  test.check(test.stepAtDrag === "", "the drag ends the fade in the same turn, got " + test.stepAtDrag)
                   test.check(test.typed.endsWith("Also 10.") && reply.editor.getText(0, reply.editor.length) === test.typed,
                              "what was typed stays, got " + reply.editor.getText(0, reply.editor.length))
                   test.check(compose.replyState.key === test.editKey, "the composition came back once")
-                  test.Window.window.width = 1280
               } },
         ]
     }

@@ -5,10 +5,22 @@
   "author": "enkia",
   "dark": {
     "accent": "oklch(0.7190 0.1322 264.2)",
-    "neutral": "oklch(0.2263 0.0214 280.5)"
+    "neutral": "oklch(0.2263 0.0214 280.5)",
+    "code": {
+      "name": "#7aa2f7",
+      "attr": "#e0af68",
+      "value": "#9ece6a",
+      "mark": "#bb9af7"
+    }
   },
   "light": {
     "accent": "oklch(0.5999 0.1804 257.5)",
-    "neutral": "oklch(0.9135 0.0068 277.2)"
+    "neutral": "oklch(0.9135 0.0068 277.2)",
+    "code": {
+      "name": "#2e7de9",
+      "attr": "#8c6c3e",
+      "value": "#587539",
+      "mark": "#9854f1"
+    }
   }
 }

@@ -6,10 +6,11 @@ import Hyperbox.Ui
 Window {
     id: window
 
-    // Where the app draws the window buttons (Windows), the flags name them: Qt's Alt+Space system
-    // menu greys Minimize and Maximize for a window whose flags do not.
+    // Where the app draws the window buttons, the flags name them: Qt's Alt+Space system menu
+    // (Windows) greys Minimize and Maximize for a window whose flags do not. Where it draws the
+    // frame too (Linux), the desktop gives the window none.
     flags: !chrome.active ? Qt.Window
-        : Qt.Window | Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint
+        : Qt.Window | (edge.active ? Qt.FramelessWindowHint : Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint)
             | (chrome.appButtons ? Qt.WindowTitleHint | Qt.WindowSystemMenuHint | Qt.WindowMinimizeButtonHint
                 | Qt.WindowMaximizeButtonHint | Qt.WindowCloseButtonHint : 0)
     width: 1280
@@ -20,12 +21,23 @@ Window {
     // The scope on screen (sidebar.md): "Inbox · Work · Hyperbox".
     title: displayingCalendar && !settingsOpen ? (calendar.item?.windowTitle ?? qsTr("Unified Calendar · Hyperbox")) : shell.item && !settingsOpen ? shell.item.windowTitle : qsTr("Hyperbox")
 
+    // The window's round corners while the app draws its frame; 0 while it fills the screen or a
+    // side of it, and where a window cannot be see-through (`cpp/window_chrome_linux.cpp` sets it).
+    property real cornerRadius: 0
+
     minimumWidth: shell.item ? shell.item.windowMinimumWidth : 640
 
     // The mail store opens off the GUI thread (Startup). Nothing that uses the mail service
     // (MailService, AccountSetup, Booking, DesktopNotifications, the tray) is made before it is
     // open; a store that does not open shows why, never the demo.
     readonly property bool mailOpen: Startup.ready
+    // Try again on the store's problem screen runs: Startup's problem is empty until it answers.
+    property bool startupRetrying: false
+    Connections {
+        target: Startup
+        function onProblemChanged() { if (Startup.problem !== "") window.startupRetrying = false }
+        function onReadyChanged() { window.startupRetrying = false }
+    }
     // First-run setup shows while there is no account.
     readonly property bool setupNeeded: mailOpen && AccountSetup.needed
     readonly property bool mailReady: mailOpen && !AccountSetup.needed
@@ -137,6 +149,7 @@ Window {
         property string themeLight: ""
         // classic | islands | inverted
         property string layout: "classic"
+        property string readingPane: "right"
         // compact | comfortable
         property string density: "compact"
         // How lists with more than one account show each thread's account: bar | dot | icon.
@@ -145,12 +158,14 @@ Window {
         // The snippet line in the list (View options, Previews).
         property bool previews: true
         property bool dimReadThreads: true
+        // What the sidebar counts: new (new mail since you last looked) | unread (every unread thread).
+        property string sidebarCounts: "new"
         property bool relativeTimestamps: true
         property bool matchHtmlMail: true
         // system (the desktop's setting) | full | reduced
         property string motion: "system"
-        // macOS: the app draws under the title bar, and the window buttons sit in the rail;
-        // false keeps the system's title bar (WindowChrome).
+        // The app draws in the title bar's place, and the window buttons sit in the rail (macOS)
+        // or at the top right; false keeps the system's title bar (WindowChrome).
         property bool hideTitleBar: true
         // false: a mouse wheel notch moves at once, with no easing (WheelScroller).
         property bool smoothScrolling: true
@@ -162,7 +177,14 @@ Window {
         onThemeChanged: window.applyTheme()
         onThemeLightChanged: window.applyTheme()
     }
-    ThemeState { id: appTheme; appearance: appearanceSettings }
+    Settings {
+        id: lastShownTheme
+        location: AppInfo.settingsFile
+        category: "lastShownTheme"
+        property bool dark: true
+        property string palettes: "{}"
+    }
+    ThemeState { id: appTheme; appearance: appearanceSettings; lastShown: lastShownTheme }
     Binding { target: Format; property: "relativeTimestamps"; value: appearanceSettings.relativeTimestamps }
     Binding { target: Theme; property: "layout"; value: appearanceSettings.layout }
     Binding { target: Theme; property: "smoothScrolling"; value: appearanceSettings.smoothScrolling }
@@ -206,17 +228,20 @@ Window {
     // Settings › AI › AI in Hyperbox (docs/adr/0024): off until the person turns it on; an empty
     // backend is the first one that is ready, an empty model the backend's own default. Agents
     // cannot change these (not in AgentSettings' stores).
-    // The person's own keys, beside the built-in ones (the keymap's saved form; KeymapEngine).
+    // The keymap: the preset of built-in keys (empty: none chosen) and the person's own keys beside
+    // them (the keymap's saved form; KeymapEngine).
     Settings {
         id: keyboardSettings
         location: AppInfo.settingsFile
         category: "keyboard"
+        property string preset: ""
         property string keymap: ""
-        Component.onCompleted: KeymapEngine.load(Platform.nativeMenuBar, value("keymap", ""))
+        Component.onCompleted: KeymapEngine.load(Platform.nativeMenuBar, value("preset", ""), value("keymap", ""))
     }
     Connections {
         target: KeymapEngine
         function onSavedChanged() { keyboardSettings.keymap = KeymapEngine.saved }
+        function onSavedPresetChanged() { keyboardSettings.preset = KeymapEngine.savedPreset }
     }
     Settings {
         id: aiSettings
@@ -356,14 +381,29 @@ Window {
         // The person kept working at the quit's question: a quit from the system that waits
         // for the answer (macOS) gets it.
         function onQuitCancelled() { Platform.cancelQuit() }
-        // The main window was closed while compose windows stayed: the last of them quits as the
-        // main window would have, and a question about unsent mail shows the window again.
-        function onWindowClosed() {
-            const compose = shell.item.compose
-            if (window.visible || compose.windows.length || compose.quitting || window.runsInBackground()) return
-            if (compose.mayQuit()) compose.quit()
-            else window.bringToFront()
+        // The main window was closed while a compose window or a thread's window stayed: the last of
+        // them quits as the main window would have, and a question about unsent mail shows the
+        // window again.
+        function onWindowClosed() { window.secondaryWindowClosed() }
+    }
+    Connections {
+        target: shell.item
+        function onReaderWindowClosed() { window.secondaryWindowClosed() }
+        function onWindowRequested() { window.bringToFront() }
+        // "All mail from …" in a thread's own window: the list of the main window shows it.
+        function onSenderSearchRequested(address) {
+            window.bringToFront()
+            window.onMail(() => {
+                shell.item?.showPage(1)
+                shell.item?.searchSender(address)
+            })
         }
+    }
+    function secondaryWindowClosed() {
+        const compose = shell.item.compose
+        if (window.visible || shell.item.secondaryWindows || compose.quitting || window.runsInBackground()) return
+        if (compose.mayQuit()) compose.quit()
+        else window.bringToFront()
     }
     // The tray glyph is the status (Hyperbox Brand hand-off): paper in the box while the Unified
     // Inbox has new mail (the sidebar's count), an empty box when it is clear. A bar that takes
@@ -802,9 +842,9 @@ Window {
             keepInBackground()
             return
         }
-        // A compose window keeps Hyperbox open, as in other mail apps; the last one to close
-        // quits (`onWindowClosed`).
-        if (shell.item?.compose.windows.length) {
+        // A compose window or a thread's window keeps Hyperbox open, as in other mail apps; the
+        // last one to close quits (`secondaryWindowClosed`).
+        if (shell.item?.secondaryWindows) {
             close.accepted = false
             if (shell.item.compose.flushDrafts()) hide()
             return
@@ -815,11 +855,13 @@ Window {
         }
     }
 
-    // Reduced motion keeps fades and stops movement (Theme.fade).
+    // Reduced motion keeps fades and stops movement (Theme.fade). Nothing moves without shaders:
+    // the transitions are drawn with them.
     Binding {
         target: Theme
         property: "motionScale"
-        value: appearanceSettings.motion === "full" ? 1
+        value: !Graphics.shaders ? 0
+            : appearanceSettings.motion === "full" ? 1
             : appearanceSettings.motion === "reduced" ? 0
             : DesktopTheme.motionScale
     }
@@ -862,7 +904,8 @@ Window {
             anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
             calendar: window.calendarOpen && !window.settingsOpen
             settingsCurrent: window.settingsOpen
-            mailCount: shell.item?.newTotal ?? 0
+            mailCount: shell.item?.sidebarTotal ?? 0
+            countUnread: shell.item?.countUnread ?? false
             accounts: shell.item?.singleAccount ? [] : shell.item?.sidebarAccounts ?? []
             scopeIndex: shell.item?.scopeIndex ?? -1
             panelShown: stage.page?.panelShown ?? true
@@ -915,12 +958,15 @@ Window {
                 onBookingSetupFromReply: reply => window.openBookingAt("setup", "", reply)
                 onMailRequested: reason => window.requestWorkspace(false, reason)
                 readingVisible: !window.calendarOpen && window.lookingAtMail && !window.settingsOpen && !window.adding
+                readingPane: appearanceSettings.readingPane
+                onReadingPaneRequested: v => appearanceSettings.readingPane = v
                 density: appearanceSettings.density
                 previews: appearanceSettings.previews
                 accountStyle: appearanceSettings.accountStyle
                 onDensityRequested: v => appearanceSettings.density = v
                 onPreviewsRequested: on => appearanceSettings.previews = on
                 dimReadThreads: appearanceSettings.dimReadThreads
+                countUnread: appearanceSettings.sidebarCounts === "unread"
                 matchHtmlMail: appearanceSettings.matchHtmlMail
                 defaultReplyAll: composeSettings.defaultReply === "replyAll"
                 searchOnServer: advancedSettings.searchOnServer
@@ -1066,6 +1112,7 @@ Window {
                 onThemeEditRequested: (entry, copy) => window.editTheme(entry, copy)
                 onSignatureWindowRequested: (account, tone, address, name) => window.editSignature(account, tone, address, name)
                 onThemeImportRequested: source => themeImport.start(source)
+                onReadingPaneChosen: v => shell.item ? shell.item.chooseLayout(v) : appearanceSettings.readingPane = v
             }
         }
 
@@ -1099,6 +1146,25 @@ Window {
                 : window.settingsOpen ? (settingsView.item ?? null)
                 : window.displayingCalendar || window.calendarPending ? null
                 : (shell.item ?? null)
+        }
+
+        // The store did not open: why, and the next step, in place of the mail.
+        Loader {
+            id: startupProblem
+            objectName: "startupProblem"
+            anchors.fill: parent
+            active: !window.shuttingDown && !window.mailOpen && (Startup.problem !== "" || window.startupRetrying)
+            sourceComponent: StartupProblem {
+                problem: Startup.problem
+                file: Startup.file
+                folder: Startup.folder
+                detail: Startup.detail
+                busy: window.startupRetrying
+                onRetryRequested: {
+                    window.startupRetrying = true
+                    Startup.retry()
+                }
+            }
         }
 
         // Add account fades over the app (in when opened, out into the added account's inbox).
@@ -1136,8 +1202,8 @@ Window {
         active: Platform.contentUnderTitleBar && appearanceSettings.hideTitleBar
     }
 
-    // Windows: the window buttons, drawn by the app at the window's top-right corner over the
-    // header there, which keeps their room (WindowFrame).
+    // Windows and Linux: the window buttons, drawn by the app at the window's top-right corner
+    // over the header there, which keeps their room (WindowFrame).
     WindowButtons {
         id: windowButtons
         z: 1000
@@ -1151,14 +1217,23 @@ Window {
             : window.displayingCalendar ? calendar.item : shell.item
         inset: page?.islands ? 6 : 0
         cornerRadius: inset > 0 ? Theme.radiusMd : 0
-        // In line with the actions of the header below: the calendar toolbar (56 px), a compact
-        // list's title row, else the reader toolbar's and the pages' 48 px row.
+        // In line with the actions of the header below: the calendar toolbar (56 px), a list
+        // page's title row, else the reader toolbar's and the pages' 48 px row.
         center: window.settingsOpen || window.setupShown ? inset + rowHeight / 2
             : window.displayingCalendar ? inset + 28
             : (shell.item?.cornerActionsCenter ?? -1) >= 0 ? shell.item.cornerActionsCenter
             : inset + rowHeight / 2
     }
-    Binding { target: WindowFrame; property: "buttonsRoom"; value: windowButtons.visible ? windowButtons.buttonWidth * 3 : 0 }
+    // Linux: the frame the desktop gives no more, over everything in the window (popups are in the
+    // window's overlay, a million up).
+    WindowEdge {
+        id: edge
+        z: 2000000
+        window: window
+        active: chrome.active && Platform.appWindowFrame
+        radius: window.cornerRadius
+    }
+    Binding { target: WindowFrame; property: "buttonsRoom"; value: windowButtons.visible ? windowButtons.room : 0 }
 
     // The one entry for every explicit quit: Ctrl Q, the app menu's Quit (macOS), the tray's
     // or the menu bar item's Quit, the Dock menu's Quit and a quit from the system (Tray's
@@ -1190,6 +1265,11 @@ Window {
     KeyAction { action: "app.minimize"; firstKeyInMenu: true; enabled: Platform.nativeMenuBar; onActivated: window.showMinimized() }
     // The entry points of the native menu bar on macOS (MacMenuBar): what the rail, the keys and
     // the palette do, from the menu.
+    // The menu bar is the app's: Edit and Window act on the window in front, which can be a compose
+    // window or a thread's own window.
+    function frontWindow() {
+        return shell.item?.compose.windows.concat(shell.item.readerWindows, shell.item.originalWindows).find(w => w.active) ?? window
+    }
     function toggleSettings() {
         if (window.settingsOpen) window.closeSettings()
         else window.showSettings(Qt.TabFocusReason)
@@ -1343,7 +1423,8 @@ Window {
     function followDesktop() {
         applyTheme()
         console.info("hyperbox: System theme from " + (DesktopTheme.sources.replace(/\n/g, ", ") || "no desktop settings"))
-        openAtStart()
+        // After the theme, which applies later in this turn: the first frame has it.
+        Qt.callLater(openAtStart)
     }
 
     // Later in this turn: a change handler of a setting runs before ThemeState's bindings read the
@@ -1352,7 +1433,9 @@ Window {
         Qt.callLater(applyThemeNow)
     }
     function applyThemeNow() {
-        if (!appTheme.draft) stage.change(() => appTheme.applyNow())
+        if (appTheme.draft) return
+        if (appTheme.onShow()) appTheme.applyNow()
+        else stage.change(() => appTheme.applyNow())
     }
     // Stock and own themes are in the list, read on a worker: apply again once it is there.
     Connections {
@@ -1363,14 +1446,13 @@ Window {
         }
     }
 
-    // A fixed mode with a theme that needs nothing from the desktop: the first frame has it.
     Component.onCompleted: {
         if (Platform.nativeMenuBar) menuBar = macMenuBar.createObject(window)
         showWhereChosen()
         if (updateFlow.startToast === "") updateFlow.firstRun()
         appTheme.migrate()
-        if (appearanceSettings.mode !== "system" && appearanceSettings.theme !== "desktop"
-                && appearanceSettings.themeLight !== "desktop") applyTheme()
+        // The colors of the last run, before the window shows.
+        applyTheme()
         if (mailOpen) startMail()
     }
     onMailOpenChanged: if (mailOpen) startMail()

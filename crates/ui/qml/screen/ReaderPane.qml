@@ -75,6 +75,23 @@ ColumnLayout {
             && subjectItem.mapToItem(scroll.contentItem, 0, subjectItem.height).y <= scroll.contentY
     }
 
+    // Where each part of the pane is now, for the motion between two of its sizes (ReaderMorph): the
+    // column's sides and the page's top, the toolbar's `parts`, and the page's `blocks` from the top
+    // of the view. A block's `trails` ({ item, x, y, height }, from the top down) are what hangs on
+    // its right end; a child of the page tells its own by `trails()`. The children of one with
+    // `holdsBlocks` are blocks too.
+    function places() {
+        const top = toolbar.visible ? toolbar.height : 0
+        const blocks = []
+        const add = item => {
+            if (!item.visible || item.height <= 0) return
+            if (item.holdsBlocks) return [...item.children].forEach(add)
+            blocks.push({ item, y: item.mapToItem(root, 0, 0).y - top, height: item.height, trails: item.trails?.() ?? [] })
+        }
+        for (const item of [...page.children]) add(item)
+        return { width, height, top, left: columnPad, right: width - columnPad, parts: toolbar.visible ? toolbar.places() : {}, blocks }
+    }
+
     // An opened thread shows its newest message (owner, 2026-11-12). `follow()` keeps `anchor`
     // in view while the content grows (bodies that show over several frames, HTML views that
     // measure late), until the user scrolls by hand: the anchor's top stays at the top of the

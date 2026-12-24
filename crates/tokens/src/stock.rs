@@ -45,6 +45,7 @@ impl Stock {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::audit::{CODE, Palette};
     use crate::system::Scheme;
     use crate::theme::make;
 
@@ -63,6 +64,25 @@ mod tests {
                     s.id,
                     made.fails
                 );
+            }
+        }
+    }
+
+    /// Every stock theme shows raw mail in its scheme's own syntax hues: only the lightness moves,
+    /// to reach AAA.
+    #[test]
+    fn stock_themes_keep_their_own_code_hues() {
+        let t = crate::bundled();
+        for s in &ALL {
+            let theme = s.theme().unwrap();
+            for scheme in Scheme::ALL {
+                let seed = theme.seed(scheme);
+                let colors = make(&t, scheme, &seed).unwrap().colors;
+                for (token, own) in CODE.iter().zip(seed.code.expect(s.id)) {
+                    let turn = Palette(&colors).get(token).unwrap().h - own.h;
+                    let turn = (turn + 180.0).rem_euclid(360.0) - 180.0;
+                    assert!(turn.abs() < 1.0, "{} {scheme:?} {token}: {turn}", s.id);
+                }
             }
         }
     }

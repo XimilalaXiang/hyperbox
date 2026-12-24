@@ -56,7 +56,7 @@ T.Button {
             style: Theme.text.caption
             color: Theme.fgSubtle
             font.features: { "tnum": 1 }
-            text: control.count
+            text: Format.count(control.count)
         }
     }
 

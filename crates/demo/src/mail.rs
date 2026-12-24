@@ -676,6 +676,12 @@ fn build_thread(row: usize, summary: &ThreadSummary, letters: Vec<Letter>) -> Ve
             ..Draft::default()
         };
         let mut raw = Vec::new();
+        if !letter.mine {
+            let slow = row == 0 && n == last;
+            raw.extend_from_slice(
+                delivery(summary, &letter.from.email, letter.date, slow).as_bytes(),
+            );
+        }
         if summary.automated && !letter.mine {
             raw.extend_from_slice(list_unsubscribe(&letter.from.email).as_bytes());
         }
@@ -714,6 +720,48 @@ fn remote_id(row: usize, n: usize) -> String {
     format!(
         "{:016x}",
         0x19a6_0000_0000_0000_u64 | (row as u64) << 8 | n as u64
+    )
+}
+
+/// The subject of the Message that is not from who it says: its checks fail.
+const FALSE_SENDER: &str = "Your storage is 80% full";
+
+/// What the servers write above a Message on its way: the steps and the results of their checks
+/// (View original). `slow`: one server kept it for some minutes.
+fn delivery(summary: &ThreadSummary, email: &str, date: Timestamp, slow: bool) -> String {
+    let at = |seconds: Timestamp| mail_parser::DateTime::from_timestamp(date + seconds).to_rfc822();
+    let domain = email.rsplit_once('@').map_or(email, |(_, d)| d);
+    let wait = if slow { 252 } else { 1 };
+    let own = format!(
+        "Received: by 2001:db8:a05:6402::1 with SMTP id q18csp481203;\r\n        {}\r\n",
+        at(3 + wait)
+    );
+    let mx = "mx.google.com";
+    if summary.subject == FALSE_SENDER {
+        return format!(
+            "{own}Authentication-Results: {mx};\r\n        dkim=none;\r\n        \
+             spf=fail smtp.mailfrom={email};\r\n        \
+             dmarc=fail (p=QUARANTINE sp=QUARANTINE dis=NONE) header.from={domain}\r\n\
+             Received: from mailer.bulkhost.example.net (mailer.bulkhost.example.net [192.0.2.77])\r\n        \
+             by {mx} (Postfix) with ESMTP id 7FA21C03;\r\n        {}\r\n\
+             Reply-To: storage.help@mailbox.example.org\r\n",
+            at(2)
+        );
+    }
+    format!(
+        "{own}Authentication-Results: {mx};\r\n        \
+         dkim=pass header.d={domain} header.s=s1 header.b=Rk7wQ2xn;\r\n        \
+         spf=pass smtp.mailfrom=bounce@{domain};\r\n        \
+         dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from={domain}\r\n\
+         Received: from out1.relay.example.net (out1.relay.example.net [198.51.100.24])\r\n        \
+         by {mx} with ESMTPS id 4fbk29s1q7a\r\n        \
+         (version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384 bits=256/256);\r\n        {}\r\n\
+         Received: from smtp.{domain} (smtp.{domain} [203.0.113.8])\r\n        \
+         by out1.relay.example.net (Postfix) with ESMTPS id 8C41F2A0;\r\n        {}\r\n\
+         Received: from [192.0.2.14] by smtp.{domain} (Postfix) with ESMTPSA id 2D7B10C4;\r\n        {}\r\n",
+        at(2 + wait),
+        at(2),
+        at(0)
     )
 }
 

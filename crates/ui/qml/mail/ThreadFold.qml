@@ -43,6 +43,9 @@ Item {
     function unfold() { root.unfoldClicked(root.foldIndex, root.nextCount) }
     function unfoldAll() { root.unfoldAllClicked(root.foldIndex) }
 
+    // What it says at its end (ReaderPane.places).
+    function trails() { return [{ item: what, x: what.mapToItem(root, 0, 0).x, y: 0, height }] }
+
     function firstName(name) { return String(name).split(" ")[0] }
     // "Omar and Sara"; "Omar, Sara and Dana"; "Omar, Sara and 4 others".
     function names(list, short) {
@@ -180,6 +183,7 @@ Item {
                 Item { Layout.fillWidth: true }
                 // .hb-fold__what: "Show 10 more" and a 14 px chevron, fg-muted, fg on hover and focus.
                 RowLayout {
+                    id: what
                     spacing: 4
                     Label {
                         visible: root.partial

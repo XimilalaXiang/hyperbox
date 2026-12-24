@@ -1167,6 +1167,11 @@ async fn non_webdav_initial_sync_collection_answers_fall_back_to_listing() {
             r#"<?xml version="1.0" encoding="utf-8"?><d:multistatus xmlns:d="DAV:"/>"#,
             "application/xml",
         ),
+        (
+            404,
+            r#"{"title":"not found","type":"caldav"}"#,
+            "application/json",
+        ),
         (412, "", "text/plain"),
         (422, "", "text/plain"),
     ];
@@ -1221,5 +1226,40 @@ async fn captive_portal_html_on_every_request_still_fails_and_removes_nothing() 
     let err = account.sync(PERSONAL, &mut store).await.unwrap_err();
 
     assert!(matches!(err, Error::Server { .. }), "{err:?}");
+    assert_eq!(store.uids(), ["e1", "e2"]);
+}
+
+#[tokio::test]
+async fn delta_404_on_sync_collection_still_fails_with_not_found() {
+    let account = Account::fastmail(|c| events(c, 2)).await;
+    let mut store = Store::default();
+    account.sync(PERSONAL, &mut store).await.unwrap();
+    let before = store.cursor.clone();
+    account.edit(PERSONAL, |c| {
+        c.sync_response = Some((
+            404,
+            r#"{"title":"not found","type":"caldav"}"#.into(),
+            "application/json",
+        ));
+    });
+
+    let err = account.sync(PERSONAL, &mut store).await.unwrap_err();
+
+    assert!(matches!(err, Error::NotFound(_)), "{err:?}");
+    assert_eq!(store.cursor, before);
+    assert_eq!(store.uids(), ["e1", "e2"]);
+}
+
+#[tokio::test]
+async fn missing_collection_404_still_fails_with_not_found() {
+    let account = Account::fastmail(|c| events(c, 2)).await;
+    let mut store = Store::default();
+    account.sync(PERSONAL, &mut store).await.unwrap();
+    store.cursor = None;
+    account.fake.state(HOST).collections.remove(PERSONAL);
+
+    let err = account.sync(PERSONAL, &mut store).await.unwrap_err();
+
+    assert!(matches!(err, Error::NotFound(_)), "{err:?}");
     assert_eq!(store.uids(), ["e1", "e2"]);
 }

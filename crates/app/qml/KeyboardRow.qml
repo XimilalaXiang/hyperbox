@@ -26,8 +26,10 @@ T.Control {
     readonly property var keyList: Keymap.actions[action]?.keys ?? []
     readonly property string keysJson: JSON.stringify(keyList.map(k => [k.keys, k.builtIn]))
     readonly property var ownKeys: keyList.filter(k => !k.builtIn)
+    readonly property var savedKeys: page.ownKeys.filter(k => k.action === action && keyList.some(b => b.builtIn && b.keys === k.keys))
     // The row's caption: the action's own note, then the note of each key of one's own.
     readonly property string caption: [words.note(action)].concat(ownKeys.map(k => words.ownNote(action, k.keys)))
+        .concat(savedKeys.map(k => words.savedNote(k.keys)))
         .filter(t => t !== "").join(" ")
     // The + shows on hover, or with visible keyboard focus in the row; never while it records.
     readonly property bool plusShown: !recording && (hover.hovered || visualFocus || plusFocused || xFocused)

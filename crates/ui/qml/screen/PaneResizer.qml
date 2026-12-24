@@ -6,12 +6,14 @@ import Hyperbox.Ui
 // pattern). Drag it; with keyboard focus, Left and Right step 16 px (Shift: 64 px), Home and End go
 // to the limits; Enter or a double-click resets. It sets `value`; the screen's layout keeps every
 // pane within its own limits, and after each change the stored value snaps to the width on screen.
+// `horizontal`: the same handle on the pane's bottom border, for its height (Up and Down).
 //
 //     PaneResizer { value: pane.paneWidth; shownValue: pane.width; from: Theme.listWidthMin
 //                   to: Theme.listWidthMax; defaultValue: Theme.listWidth; onMoved: v => pane.paneWidth = v }
 T.Control {
     id: root
 
+    property bool horizontal: false
     // The pane's chosen width in px, and its limits.
     property real value
     property real from
@@ -46,8 +48,16 @@ T.Control {
     }
 
     // .hb-resizer: 9 px over the right border (right: -5px), full height.
-    anchors { top: parent.top; bottom: parent.bottom; right: parent.right; rightMargin: -5 }
+    anchors {
+        top: horizontal ? undefined : parent.top
+        bottom: parent.bottom
+        bottomMargin: horizontal ? -5 : 0
+        left: horizontal ? parent.left : undefined
+        right: parent.right
+        rightMargin: horizontal ? 0 : -5
+    }
     implicitWidth: 9
+    implicitHeight: 9
     padding: 0
     hoverEnabled: true
     focusPolicy: Qt.TabFocus
@@ -60,8 +70,8 @@ T.Control {
     Keys.onPressed: event => {
         const step = event.modifiers & Qt.ShiftModifier ? bigStep : root.step
         switch (event.key) {
-        case Qt.Key_Left: moveTo(shownValue - step); break
-        case Qt.Key_Right: moveTo(shownValue + step); break
+        case horizontal ? Qt.Key_Up : Qt.Key_Left: moveTo(shownValue - step); break
+        case horizontal ? Qt.Key_Down : Qt.Key_Right: moveTo(shownValue + step); break
         case Qt.Key_Home: moveTo(from); break
         case Qt.Key_End: moveTo(to); break
         case Qt.Key_Return:
@@ -80,7 +90,7 @@ T.Control {
 
     HoverHandler {
         id: hover
-        cursorShape: Qt.SplitHCursor
+        cursorShape: root.horizontal ? Qt.SplitVCursor : Qt.SplitHCursor
     }
     TapHandler {
         id: tap
@@ -91,11 +101,11 @@ T.Control {
     DragHandler {
         id: drag
         target: null
-        xAxis.enabled: true
-        yAxis.enabled: false
+        xAxis.enabled: !root.horizontal
+        yAxis.enabled: root.horizontal
         // Follow the pointer from the first pixels (2 px still lets a double-click reset).
         dragThreshold: 2
-        cursorShape: Qt.SplitHCursor
+        cursorShape: root.horizontal ? Qt.SplitVCursor : Qt.SplitHCursor
         property real start
         onActiveChanged: {
             if (active) {
@@ -105,26 +115,39 @@ T.Control {
                 settle.restart()
             }
         }
-        onTranslationChanged: if (active) root.moved(Math.max(root.from, Math.min(root.to, Math.round(start + translation.x))))
+        onTranslationChanged: if (active) root.moved(Math.max(root.from, Math.min(root.to, Math.round(start + (root.horizontal ? translation.y : translation.x)))))
     }
 
     // .hb-resizer__line: 2 px, 3 px in. Hover: control-off. Dragging: accent. Focus: one 4 px accent
     // bar with a 2 px canvas gap.
     background: Item {
         Rectangle {
-            anchors { top: parent.top; bottom: parent.bottom; left: parent.left; leftMargin: root.showFocus ? 2 : 3 }
-            width: root.showFocus ? 4 : 2
-            radius: width / 2
+            anchors {
+                top: parent.top
+                bottom: root.horizontal ? undefined : parent.bottom
+                left: parent.left
+                right: root.horizontal ? parent.right : undefined
+                topMargin: root.horizontal ? root.showFocus ? 2 : 3 : 0
+                leftMargin: root.horizontal ? 0 : root.showFocus ? 2 : 3
+            }
+            implicitWidth: root.showFocus ? 4 : 2
+            implicitHeight: implicitWidth
+            radius: implicitWidth / 2
             color: root.dragging || root.showFocus ? Theme.accentSolid : root.showHover ? Theme.controlOff : "transparent"
             StateFade on color { instant: () => root.showHover || root.dragging || root.showFocus }
-            // The canvas gap on the left and right only (CSS box-shadow ends with the bar's own ends,
-            // which sit at the pane's top and bottom edges).
+            // The canvas gap on the bar's two long sides only (CSS box-shadow ends with the bar's own
+            // ends, which sit at the pane's edges).
             Rectangle {
                 visible: root.showFocus
                 z: -1
-                anchors { top: parent.top; bottom: parent.bottom; horizontalCenter: parent.horizontalCenter }
-                width: parent.width + 4
-                radius: width / 2
+                anchors {
+                    fill: parent
+                    topMargin: root.horizontal ? -2 : 0
+                    bottomMargin: root.horizontal ? -2 : 0
+                    leftMargin: root.horizontal ? 0 : -2
+                    rightMargin: root.horizontal ? 0 : -2
+                }
+                radius: parent.radius + 2
                 color: Theme.pageGround
             }
         }
@@ -132,15 +155,16 @@ T.Control {
 
     Tooltip {
         id: tip
-        // Beside the handle, at the pointer's height (the middle for keyboard focus), frozen while shown.
-        property real anchorY: root.height / 2
-        onAboutToShow: anchorY = root.hovered ? hover.point.position.y : root.height / 2
+        // Beside the handle, at the pointer's place along it (the middle for keyboard focus), frozen
+        // while shown.
+        property point at: Qt.point(root.width / 2, root.height / 2)
+        onAboutToShow: at = root.hovered ? hover.point.position : Qt.point(root.width / 2, root.height / 2)
         // 8 px from the visible line (it ends 5 px into the 9 px hit area).
-        x: 5 + Theme.space2
-        y: Math.round(anchorY - height / 2)
+        x: root.horizontal ? Math.round(at.x - width / 2) : 5 + Theme.space2
+        y: root.horizontal ? 5 + Theme.space2 : Math.round(at.y - height / 2)
         visible: (root.hovered || root.visualFocus) && !root.dragging && !root.tipDone
         text: root.label
         // Keys as words, as everywhere in Hyperbox (the Geist latin subset has no arrow glyphs).
-        kbd: "Left Right"
+        kbd: root.horizontal ? "Up Down" : "Left Right"
     }
 }

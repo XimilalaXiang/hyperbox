@@ -238,3 +238,54 @@ async fn imap_new_uidvalidity_on_move_holds_header_until_rematch() {
 async fn imap_new_uidvalidity_on_trash_holds_header_until_rematch() {
     held_until_rematch(Offline::Trash, Gone::Uidvalidity).await;
 }
+
+/// The server refuses to open the Inbox while the person archives (a plain NO, the mailbox is
+/// still there). The archive must reach the server at the next try, not end as if it was done.
+#[tokio::test]
+async fn an_archive_refused_at_the_select_reaches_the_server_later() {
+    let tls = localhost();
+    let imap = FakeImap::start(Mode::Tls, &tls, &["UIDPLUS", "MOVE"]).await;
+    {
+        let mut s = imap.lock();
+        s.add_mailbox("INBOX", &[], 101);
+        s.add_mailbox("Archive", &["\\Archive"], 102);
+        s.append(
+            "INBOX",
+            &message("m1@example.com", "Plans"),
+            "01-Nov-2026 10:00:00 +0000",
+            &[],
+        );
+    }
+    let servers = settings((imap.address, Mode::Tls), (closed_port(), Mode::Tls));
+    let session = Session {
+        mail: Arc::new(source(servers.clone(), password(PASSWORD), &tls)),
+        submit: Arc::new(submission(&servers, password(PASSWORD), &tls)),
+        calendar: None,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let engine = open(&dir).await;
+    let id = engine.add_account(imap_account()).await.unwrap();
+    engine.start(id, session, DEFAULT_POLL).unwrap();
+    until("first sync", &engine, id, || async {
+        stored(&engine, id).await.len() == 1
+    })
+    .await;
+
+    imap.lock().fail_next(
+        "SELECT INBOX",
+        "NO User is authenticated but not connected.",
+    );
+    let mut events = engine.events();
+    let thread = engine
+        .read(move |s| Ok(s.threads_for_remote(id, &["INBOX/101:1".into()])?[0]))
+        .await
+        .unwrap();
+    engine.archive(thread).await.unwrap();
+    until("the archive reaches the server", &engine, id, || async {
+        imap.lock().uids("Archive").len() == 1
+    })
+    .await;
+    assert!(imap.lock().uids("INBOX").is_empty());
+    assert!(!action_failed(&drain(&mut events)));
+    engine.shutdown().await;
+}

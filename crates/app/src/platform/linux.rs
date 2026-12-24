@@ -9,6 +9,11 @@ use crate::tray::TrayBackend;
 pub mod appimage;
 pub mod dev_launcher;
 pub mod tray;
+// The bridge file sits in `src/`: the cxx-qt build wants every bridge file in one folder.
+#[path = "../linux_ffi.rs"]
+mod linux_ffi;
+
+use linux_ffi::ffi;
 
 use appimage::{AppImage, Integration};
 
@@ -81,6 +86,33 @@ impl Platform for Linux {
         hyperbox_analytics::Install::AppImage
     }
 
+    /// On a desktop with floating windows the app draws the window's frame and its buttons, as on
+    /// Windows: the desktop's title bar does not follow the app's theme (GNOME draws Qt's own,
+    /// which can be white over a dark app). A tiling desktop draws no title bar, or its own on
+    /// purpose, and stays as it is.
+    fn title_bar(&self) -> super::TitleBar {
+        let floats = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|names| floats_windows(&names));
+        if floats && ffi::hyperbox_app_window_on_desktop() {
+            super::TitleBar::AppFrame
+        } else {
+            super::TitleBar::System
+        }
+    }
+
+    fn show_window_menu(&self, x: f64, y: f64) {
+        ffi::hyperbox_app_window_chrome_menu(x, y);
+    }
+
+    fn prepare_main_window(&self, engine: std::pin::Pin<&mut cxx_qt_lib::QQmlApplicationEngine>) {
+        if self.title_bar() == super::TitleBar::AppFrame {
+            ffi::hyperbox_app_window_chrome_follow(engine);
+        }
+    }
+
+    fn title_bar_changed(&self) {
+        ffi::hyperbox_app_window_chrome_apply();
+    }
+
     /// This AppImage, else this binary. `$APPIMAGE` alone is not enough: a Hyperbox started from
     /// another AppImage's terminal inherits that one's (`AppImage::from_env` checks).
     fn executable(&self) -> String {
@@ -135,6 +167,32 @@ impl Platform for Linux {
     }
 }
 
+/// Whether a desktop floats its windows and gives each a title bar, by its names in
+/// `XDG_CURRENT_DESKTOP` (`ubuntu:GNOME`).
+fn floats_windows(names: &str) -> bool {
+    const FLOATING: [&str; 16] = [
+        "gnome",
+        "gnome-classic",
+        "kde",
+        "x-cinnamon",
+        "cinnamon",
+        "xfce",
+        "mate",
+        "budgie",
+        "pantheon",
+        "unity",
+        "cosmic",
+        "lxqt",
+        "lxde",
+        "deepin",
+        "dde",
+        "enlightenment",
+    ];
+    names
+        .split(':')
+        .any(|name| FLOATING.contains(&name.to_ascii_lowercase().as_str()))
+}
+
 /// `--register`: 0 when the launcher files are right, 2 when another install's desktop entry
 /// stays, 1 on a failure.
 fn register() -> i32 {
@@ -143,7 +201,7 @@ fn register() -> i32 {
         return 1;
     };
     let data_home = crate::service::data_home();
-    match appimage::integrate(&app, &data_home) {
+    match appimage::register(&app, &data_home) {
         Integration::Done => 0,
         Integration::OtherInstall => {
             eprintln!(
@@ -153,5 +211,27 @@ fn register() -> i32 {
             2
         }
         Integration::Failed => 1,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::floats_windows;
+
+    #[test]
+    fn the_app_draws_the_frame_only_where_windows_float() {
+        for names in [
+            "GNOME",
+            "ubuntu:GNOME",
+            "KDE",
+            "X-Cinnamon",
+            "Budgie:GNOME",
+            "XFCE",
+        ] {
+            assert!(floats_windows(names), "{names}");
+        }
+        for names in ["Hyprland", "sway", "niri", "i3", "sway:wlroots", ""] {
+            assert!(!floats_windows(names), "{names}");
+        }
     }
 }

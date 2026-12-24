@@ -10,6 +10,11 @@ Item {
     id: actions
     required property var shell
     required property var stack
+    // The actions of a thread's own window (ReaderWindow): no list there to select in, and no
+    // second window.
+    property bool windowed: false
+    // Archive, Delete, a move or a spam mark took these threads from where they were.
+    signal moved(var ids)
     readonly property alias menu: menu
     readonly property alias picker: picker
     readonly property alias pdfDialog: pdfDialog
@@ -19,6 +24,8 @@ Item {
     readonly property var selected: shell.selection.ids ?? []
     // The open menu is the selection menu of the ActionBar's More button.
     property bool fromBar: false
+    // The open menu and its action are for one thread, whatever is checked (the reader's toolbar).
+    property bool alone: false
     // The path of the open menu, for the counts (docs/adr/0026).
     property string menuVia: "context_menu"
     property var current: null
@@ -52,6 +59,7 @@ Item {
     function fromSender(name, address) {
         return action("fromSender", qsTr("All mail from %1").arg(name?.split(" ")[0] || address), "search")
     }
+    function openWindow() { return action("openWindow", qsTr("Open in new window"), "external") }
     // Why Archive is off: the folder the person chose left the server, or the account has none.
     // Both point to the choice in Settings › Accounts.
     function archiveReason(rows) {
@@ -59,8 +67,8 @@ Item {
         if (rows.some(c => !c.canArchive)) return qsTr("This account has no Archive folder. Choose one in Settings › Accounts.")
         return ""
     }
-    function threadItems(rows) {
-        const first = rows[0], bulk = rows.length > 1 || selected.includes(first.id)
+    function threadItems(rows, alone = false) {
+        const first = rows[0], bulk = !alone && (rows.length > 1 || selected.includes(first.id))
         const entries = bulk ? [{title: qsTr("%n selected", "", rows.length)}] : replies(first.canReplyAll, "", first.canReplyList).concat([{separator:true}])
         const archive = rows.every(c => c.inInbox)
         const moveReason = rows.some(c => c.accountId !== first.accountId) ? qsTr("Pick threads from one account to move them.") : ""
@@ -71,16 +79,20 @@ Item {
         entries.push(rows.every(c => c.starred) ? action("unstar", qsTr("Unstar"), "star-fill", Keymap.hint("mail.star")) : action("star", qsTr("Star"), "star", Keymap.hint("mail.star")))
         entries.push(rows.some(c => c.unread) ? action("read", qsTr("Mark as read"), "mark-read", Keymap.hint("mail.toggleRead")) : action("unread", qsTr("Mark as unread"), "mark-unread", Keymap.hint("mail.toggleRead")))
         if (bulk) {
-            // The selection menu (artboard MenuSelection): Clear selection, then Delete.
+            if (rows.length === 1) entries.push(openWindow())
+            // The selection menu (artboard MenuSelection): Clear selection, then Delete. Select
+            // unread replaces the selection.
+            if (shell.canSelectUnread) entries.push(action("selectUnread", qsTr("Select unread"), "check-square"))
             entries.push(action("clear", qsTr("Clear selection"), "x", "Esc"))
             if (rows.every(c => c.canDelete))
                 entries.push({separator:true}, action("delete", qsTr("Delete"), "trash", Keymap.hint("mail.delete"), "", true))
             return entries
         } else {
             entries.push({separator:true})
+            if (!windowed) entries.push(openWindow())
             if (first.fromAddress) entries.push(fromSender(first.fromName, first.fromAddress))
             entries.push(action("savePdf", qsTr("Save as PDF"), "download"))
-            entries.push(action("select", qsTr("Select"), "check-square", Keymap.hint("mail.select")))
+            if (!windowed) entries.push(action("select", qsTr("Select"), "check-square", Keymap.hint("mail.select")))
         }
         entries.push({separator:true})
         entries.push(rows.every(c => c.inSpam)
@@ -112,6 +124,7 @@ Item {
         if (m.html && !m.plain && stack.reader?.hasDesign(m.id))
             entries.push(action("mailColors", stack.themedFor(m.id) ? qsTr("Show as sent") : qsTr("Match theme"), "image"))
         entries.push(action("savePdf", qsTr("Save as PDF"), "download"))
+        if (m.id > 0) entries.push(action("viewOriginal", qsTr("View original"), "code", Keymap.hint("mail.viewOriginal")))
         if (m.message_id) entries.push(action("copyId", qsTr("Copy message ID"), "copy"))
         return entries
     }
@@ -139,25 +152,31 @@ Item {
         picker.close()
     }
     // `bulk`: act on the selection whatever `id` is (the bar, its keys, the palette).
+    // `alone`: act on `id` only, also while it is checked.
     // `via`: the path the person took, for the usage count ("shortcut", "toolbar", "palette", "row_swipe"…).
-    function request(id, kind, anchor, x, y, keyboard, command, bulk = false, above = false, via = "shortcut") {
+    function request(id, kind, anchor, x, y, keyboard, command, bulk = false, above = false, via = "shortcut", alone = false) {
         if (id < 0) return
-        const ids = bulk || selected.includes(id) ? selected.slice() : [id]
+        const ids = !alone && (bulk || selected.includes(id)) ? selected.slice() : [id]
         pending = { id, ids, kind, point: anchor ? anchor.mapToItem(actions, x, y) : Qt.point(0, 0),
-                    keyboard, command, above, via, data: {} }
+                    keyboard, command, above, via, alone, data: {} }
         for (const item of ids) MailService.requestThreadMenu(item)
     }
     function showThread(id, anchor, x, y, keyboard, via = "context_menu") {
         request(id, "menu", anchor, x, y, keyboard, "", false, false, via)
     }
+    // The keys and the palette act on the selection, but on the thread itself where it is the page.
+    readonly property bool onSelection: selected.length > 0 && !shell.readerPaged
     // The thread an action without a target acts on: the last checked one stands for the selection.
-    readonly property real target: selected.length ? selected[selected.length - 1] : shell.currentThread
+    readonly property real target: onSelection ? selected[selected.length - 1] : shell.currentThread
     function preparePalette() {
         dismiss()
         paletteItems = []
-        request(target, "palette", null, 0, 0, false, "", selected.length > 0)
+        request(target, "palette", null, 0, 0, false, "", onSelection, false, "palette", !onSelection)
     }
-    function runCurrent(id, via = "shortcut") { request(target, "action", null, 0, 0, false, id, selected.length > 0, false, via) }
+    function runCurrent(id, via = "shortcut") { request(target, "action", null, 0, 0, false, id, onSelection, false, via, !onSelection) }
+    // The reader's toolbar: the thread it shows, never the selection.
+    function runOpen(thread, id) { request(thread, "action", null, 0, 0, false, id, false, false, "toolbar", true) }
+    function showOpen(thread, button) { request(thread, "menu", button, 0, button.height, false, "", false, false, "toolbar", true) }
     // The ActionBar's More: the selection menu above the bar, at its right edge.
     function showSelection(bar) {
         request(target, "menu", bar, bar.width, 0, false, "", true, true, "selection_bar")
@@ -175,13 +194,14 @@ Item {
             if (!req.ids.every(key => req.data[key])) return
             actions.pending = null
             const rows = req.ids.map(key => req.data[key])
-            const items = actions.threadItems(rows)
+            const items = actions.threadItems(rows, req.alone)
             if (req.kind === "palette") {
-                actions.paletteItems = items.filter(item => item.id && !item.reason)
+                actions.paletteItems = items.filter(item => item.id && !item.reason && item.id !== "openWindow")
                 return
             }
             actions.messageTarget = null
             actions.targets = rows
+            actions.alone = req.alone
             if (req.kind === "menu") {
                 actions.menuThread = req.id
                 actions.fromBar = req.above
@@ -230,6 +250,8 @@ Item {
     function move(rows, destination) {
         for (const c of rows) MailService.moveThread(c.id, destination, sourceFolder(c))
     }
+    // The action is the selection's: its rows leave together.
+    function onChecked(rows) { return !alone && selected.length > 0 && rows.every(row => selected.includes(row.id)) }
     // The usage count of each action (docs/adr/0026); the others count nothing.
     readonly property var features: ({reply: "reply", replyAll: "reply_all", replyList: "reply_all", forward: "forward",
         forwardAttached: "forward", archive: "archive", delete: "delete", inbox: "move", move: "move", spam: "spam",
@@ -246,18 +268,21 @@ Item {
         case "mailColors": stack.toggleMailColors(m.id); return
         case "details": stack.toggleDetails(m.id); return
         case "savePdf": savePdf(m ? messageThread : c.id, m ? m.id : -1, m ? shell.thread?.subject ?? "" : c.subject); return
+        case "viewOriginal": stack.originalRequested(m.id); return
         case "copyId": stack.copyMessageId(m.id); return
         case "copy": stack.copyText(pageTarget.text); return
         case "copyLink": stack.copyText(pageTarget.link); return
         case "selectAll": pageTarget.selectAll(); return
         case "unreadFrom": shell.stopAutoRead(messageThread); MailService.markUnreadFrom(messageThread, m.id); return
         case "fromSender": shell.searchSender(m ? m.sender.email : c.fromAddress); return
-        case "move": picker.rows = rows.slice(); picker.query = ""; picker.open(); picker.input.forceActiveFocus(); return
+        case "move": picker.rows = rows.slice(); picker.bulk = onChecked(rows); picker.query = ""; picker.open(); picker.input.forceActiveFocus(); return
+        case "openWindow": shell.openThreadWindow(c.id); return
         case "select": toggleSelection(c.id); return
+        case "selectUnread": shell.selectUnread(); return
         case "clear": shell.threads.clearChecked(); return
         }
         // On the selection, the rows that leave go together (ActionBar README "Motion").
-        if (selected.length && rows.every(row => selected.includes(row.id)) && ["archive", "delete", "inbox"].includes(id)) {
+        if (onChecked(rows) && ["archive", "delete", "inbox"].includes(id)) {
             shell.removeTogether(rows, id)
             return
         }
@@ -273,7 +298,9 @@ Item {
             case "read": case "unread": shell.stopAutoRead(row.id); MailService.setUnread(row.id, id === "unread"); break
             }
         }
-        if (id === "archive") shell.offerUnarchive(rows.map(row => row.id))
+        const ids = rows.map(row => row.id)
+        if (id === "archive") shell.offerUnarchive(ids)
+        if (["archive", "delete", "spam", "notSpam", "inbox"].includes(id)) moved(ids)
     }
     Menu {
         id: menu
@@ -323,6 +350,7 @@ Item {
         id: picker
         objectName: "movePicker"
         property var rows: []
+        property bool bulk: false
         title: qsTr("Move to folder")
         prefix: qsTr("Move to")
         placeholder: qsTr("Folder name")
@@ -343,10 +371,12 @@ Item {
         shortcutLink: true
         onShortcutsRequested: { close(); shell.openShortcutSheet("palette") }
         onActivated: item => {
-            if (actions.selected.length && rows.every(r => actions.selected.includes(r.id)))
+            if (bulk)
                 actions.shell.removeTogether(rows, "move", item.folderId, item.label)
-            else
+            else {
                 actions.move(rows, item.folderId)
+                actions.moved(rows.map(r => r.id))
+            }
         }
     }
 }

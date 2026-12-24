@@ -9,15 +9,17 @@ import Hyperbox.Ui
 T.Button {
     id: control
 
-    // Shown when above 0; over 99 it reads "99+" (notifications.md C5).
+    // Shown when above 0, over 999 in short ("1.2k+", Format.count).
     property int count: 0
+    // The count is unread threads, not new mail: its words say so.
+    property bool countUnread: false
     // The Outbox has a message that was not sent: the count is `danger`.
     property bool countDanger: false
     // The mailbox on screen (aria-current="page"): fill, fg, weight 600.
     property bool current: false
     // The account you are in: fg and weight 600, no fill.
     property bool scope: false
-    // A folder with unread mail (.hb-side__item--unread): the name in fg and weight 600, no number.
+    // A folder with unread mail (.hb-side__item--unread): the name in fg and weight 600.
     property bool unread: false
     // 0: 10 px from the left; 1: 30 px (a mailbox under its account, or the account row next to
     // its chevron); 2: 50 px (a sub-folder).
@@ -40,6 +42,9 @@ T.Button {
     // On the panel island (sidebar.md direction B): the island's surface fills, not the chrome's.
     property bool onIsland: false
 
+    // The tooltip has the exact number when the row shows a short one.
+    readonly property string exactCount: count < 1000 || health !== "" ? ""
+        : (countDanger ? qsTr("%1 waiting") : countUnread ? qsTr("%1 unread") : qsTr("%1 new")).arg(Format.exactCount(count))
     readonly property bool showHover: hovered || forceState === "hover"
     readonly property bool showActive: down || forceState === "active"
     readonly property bool strong: current || scope
@@ -57,7 +62,8 @@ T.Button {
     focusPolicy: Qt.TabFocus
     icon.name: "folder"
     Accessible.role: Accessible.Button
-    Accessible.name: text + (count > 0 ? ", " + (countDanger ? qsTr("%n waiting", "", count) : qsTr("%n new", "", count)) : "")
+    Accessible.name: text + (count > 0 ? ", " + (countDanger ? qsTr("%n waiting", "", count)
+            : countUnread ? qsTr("%n unread", "", count) : qsTr("%n new", "", count)) : "")
         + (health !== "" ? ", " + healthText : "") + (current ? ", " + qsTr("current") : "")
     Accessible.description: tipKbd
 
@@ -148,8 +154,8 @@ T.Button {
         // The sidebar is at the window edge: open to the right, centered on the row.
         x: control.width + Theme.space2
         y: Math.round((control.height - height) / 2)
-        visible: control.tip !== "" && (control.hovered || control.visualFocus)
-        text: control.health !== "" ? control.tip + " · " + control.healthText : control.tip
+        visible: (control.tip !== "" || control.exactCount !== "") && (control.hovered || control.visualFocus)
+        text: [control.tip || control.text, control.health !== "" ? control.healthText : control.exactCount].filter(part => part !== "").join(" · ")
         kbd: control.tipKbd
     }
 }

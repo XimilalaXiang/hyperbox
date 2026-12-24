@@ -78,13 +78,15 @@ impl MailTheme {
     pub fn map(&mut self, color: Oklch, role: Role) -> Oklch {
         let page = self.page && role == Role::Background;
         let l = if color.l > 0.99999 { 1. } else { color.l };
-        let page_ground = page && l >= PAGE_GROUND && neutral_background(color, l);
+        let neutral_page = page && neutral_background(color, l);
+        let page_ground = neutral_page && l >= PAGE_GROUND;
         self.painted |= role == Role::Background && color.alpha > 0.0 && !page_ground;
         let key = (role, channels(color), page);
         if let Some(cached) = self.mapped.get(&key) {
             return *cached;
         }
-        let mapped = if page_ground {
+        // In a dark reader, a dark design's black or charcoal page joins the card too.
+        let mapped = if page_ground || (neutral_page && self.poles.dark && l <= DARK_PAGE_GROUND) {
             self.poles.surface.with_alpha(color.alpha)
         } else {
             self.poles.map(color, role)
@@ -135,6 +137,10 @@ fn shift_lightness(color: Oklch, toward: f64, target: f64, ratio: impl Fn(Oklch)
 
 /// The lightness from which a neutral background can be the page's ground (#f2f2f2 and lighter).
 const PAGE_GROUND: f64 = 0.955;
+
+/// The lightness up to which a neutral background can be a dark page's ground in a dark reader
+/// (#3a3a3a and darker).
+const DARK_PAGE_GROUND: f64 = 0.36;
 
 /// Greys, and the near-white blues mail uses as greys.
 fn neutral_background(color: Oklch, l: f64) -> bool {
@@ -420,21 +426,26 @@ impl MailTheme {
 
     /// Solid color beneath images/gradient stops in a background shorthand.
     pub fn background(&mut self, property: &str, value: &str) -> Option<Oklch> {
-        if !matches!(
-            property.trim().to_ascii_lowercase().as_str(),
-            "background" | "background-color"
-        ) {
-            return None;
-        }
-        let mut result = None;
-        let value = declaration_value(value)?;
-        scan_colors(&value, |_, _, c, gradient| {
-            if !gradient {
-                result = Some(self.map(c, Role::Background));
-            }
-        })?;
-        result
+        solid_background(property, value).map(|c| self.map(c, Role::Background))
     }
+}
+
+/// The solid color of a background declaration as written, beneath its images and gradients.
+pub fn solid_background(property: &str, value: &str) -> Option<Oklch> {
+    if !matches!(
+        property.trim().to_ascii_lowercase().as_str(),
+        "background" | "background-color"
+    ) {
+        return None;
+    }
+    let mut result = None;
+    let value = declaration_value(value)?;
+    scan_colors(&value, |_, _, c, gradient| {
+        if !gradient {
+            result = Some(c);
+        }
+    })?;
+    result
 }
 
 /// Strip optional CSS URL quotes only when the same URL can be written unquoted.
@@ -792,12 +803,22 @@ mod tests {
                     "{block}"
                 );
             }
-            // Inside the content the same greys stay apart from the card (the cache keeps both).
-            t.page = false;
+            // A dark design's page joins the dark card, and still counts as its own ground.
+            t.painted = false;
+            for page in ["black", "#121212", "#1f1f1f", "#333333"] {
+                let mapped = t.map(color(page), Role::Background).to_string();
+                assert_eq!(mapped == surface, t.poles.dark, "{page}");
+            }
+            assert!(t.painted);
             assert_ne!(
-                t.map(color("#f4f4f5"), Role::Background).to_string(),
+                t.map(color("#0b1b33"), Role::Background).to_string(),
                 surface
             );
+            // Inside the content the same greys stay apart from the card (the cache keeps both).
+            t.page = false;
+            for block in ["#f4f4f5", "#121212"] {
+                assert_ne!(t.map(color(block), Role::Background).to_string(), surface);
+            }
         }
     }
 

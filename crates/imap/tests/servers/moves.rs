@@ -1,6 +1,7 @@
 //! Contract v13: `apply` says what became of the Message's `remote_id` after a move, by the
 //! same rule as the sync (checked against a sync after the move).
 
+use hyperbox_core::contract::Error;
 use hyperbox_core::contract::model::FlagChanges;
 use hyperbox_core::contract::source::{Action, Applied, MailSource};
 
@@ -214,4 +215,67 @@ async fn archive_by_the_all_mail_copy_moves_the_inbox_copy() {
         [all_uid],
         "the All Mail copy stays"
     );
+}
+
+/// A server with a passing problem can refuse SELECT with a plain text and no response code.
+/// The mailbox is still in LIST, so its message did not move: the action must be tried again.
+#[tokio::test]
+async fn a_refused_select_of_a_listed_mailbox_is_a_server_error() {
+    let same = "INBOX/101:1".to_owned();
+    let star = Action::SetFlags {
+        remote_id: same.clone(),
+        changes: FlagChanges {
+            starred: Some(true),
+            ..FlagChanges::default()
+        },
+    };
+    let trash = Action::Trash { remote_id: same };
+    for action in [to_archive(1), trash, star] {
+        let world = World::new(QRESYNC).await;
+        {
+            let mut s = world.imap.lock();
+            s.append("INBOX", &message("1@example.com", "one"), DAY1, &[]);
+            s.fail_next("SELECT", "NO User is authenticated but not connected.");
+        }
+        let source = world.source();
+        let refused = source.apply(&action).await;
+        assert!(
+            matches!(
+                refused,
+                Err(Error::Server {
+                    retry_after: None,
+                    ..
+                })
+            ),
+            "{action:?}: {refused:?}"
+        );
+        source.apply(&action).await.unwrap();
+    }
+}
+
+/// The server says the mailbox is gone: no other LIST is needed to know that the copy is gone.
+#[tokio::test]
+async fn a_select_refused_as_nonexistent_means_the_message_moved() {
+    let world = World::new(QRESYNC).await;
+    let gone = Action::Trash {
+        remote_id: "Old/109:1".into(),
+    };
+    let source = world.source();
+    assert_eq!(source.apply(&gone).await.unwrap(), Applied::Unknown);
+    // The one LIST that finds the Trash.
+    assert_eq!(world.imap.lock().logged("LIST").len(), 1);
+}
+
+/// Older servers give no NONEXISTENT code: a mailbox that is not in LIST is gone too.
+#[tokio::test]
+async fn a_refused_select_of_an_unlisted_mailbox_means_the_message_moved() {
+    let world = World::new(QRESYNC).await;
+    world
+        .imap
+        .lock()
+        .fail_next("SELECT", "NO Unknown mailbox: Old");
+    let gone = Action::Trash {
+        remote_id: "Old/109:1".into(),
+    };
+    assert_eq!(world.source().apply(&gone).await.unwrap(), Applied::Unknown);
 }

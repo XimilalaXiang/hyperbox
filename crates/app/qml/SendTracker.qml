@@ -21,8 +21,6 @@ Item {
     property var done: []
     property var accountStates: []
     property var accounts: []
-    // The messages of the thread on screen (view::MessageView).
-    property var messages: []
     // The Outbox Message whose pill the pointer or the focus holds, -1 for none.
     property real hoverOutbox: -1
     // The quit question shows: every countdown waits for the person's answer.
@@ -47,8 +45,6 @@ Item {
     // Undo requests of Outbox Messages that no record has (an earlier run's), by Outbox id.
     property var asked: ({})
 
-    // The mirror drafts that the sends cover, as their sorted ids ("3,17").
-    property string coveredIds: ""
     // By thread: the send status its list row shows, { status: countdown | sending | queued |
     // notSent, seconds } (seconds only for a countdown that runs).
     property var rowStatus: ({})
@@ -104,12 +100,6 @@ Item {
     onDoneChanged: if (records.length) schedule()
     onAccountStatesChanged: if (records.length) schedule()
     onAccountsChanged: if (records.length) schedule()
-    // The reader's messages follow at once, sends or none: a copy that syncs never shows beside
-    // its card, not even for one turn.
-    onMessagesChanged: {
-        publishCover()
-        if (records.length) schedule()
-    }
     onHoverOutboxChanged: if (records.length) schedule()
 
     // Undo analytics' Via names (docs/adr/0026). A Delete draft is no undo: it counts nothing.
@@ -189,18 +179,62 @@ Item {
     // A same-account reply shows as your own message in its thread from its launch: an outgoing
     // card (OutgoingCard), made from the send's preview, which the reader reads at the ack. While
     // it lives, it covers its copy and its mirror there. It goes only where nobody sees it go.
-    // The thread on screen (AppShell.currentThread), and the reader of its previews (ThreadReader).
+    // The thread in the main window's reader (AppShell.currentThread), its messages
+    // (view::MessageView), and the reader of its previews (ThreadReader).
     property real thread: -1
+    property var messages: []
     property var reader: null
+    onMessagesChanged: messagesFollow()
     onThreadChanged: if (records.length) schedule()
     // `messages` with the copies and mirrors that the sends cover left out, as the reader shows
     // them. It changes with `messages` at once, and with the covered ids.
     property var shownMessages: []
     property var shownFrom: null
+    // The messages that the sends cover, as their sorted ids ("3,17").
+    property string coveredIds: ""
+    // The previews asked of the reader, by Outbox id.
+    property var previewsAsked: ({})
+    // The same for a thread in a window of its own (ReaderWindow), which adds it while it is open.
+    component View: Item {
+        property real thread: -1
+        property var messages: []
+        property var reader: null
+        property var shownMessages: []
+        property var shownFrom: null
+        property string coveredIds: ""
+        property var previewsAsked: ({})
+    }
+    // Every thread on screen: the tracker itself stands for the main reader's.
+    property var views: [tracker]
+    // A window's reader needs each preview before its card is made: it asks at once.
+    function addView(view) {
+        views = views.concat([view])
+        view.messagesChanged.connect(tracker.messagesFollow)
+        messagesFollow()
+        askPreviews()
+    }
+    function removeView(view) {
+        view.messagesChanged.disconnect(tracker.messagesFollow)
+        views = views.filter(v => v !== view)
+        if (records.length) schedule()
+    }
+    // The readers' messages follow at once, sends or none: a copy that syncs never shows beside
+    // its card, not even for one turn.
+    function messagesFollow() {
+        publishCover()
+        if (records.length) schedule()
+    }
+    // Message `id` as a reader shows it, or null.
+    function messageIn(id) {
+        for (const view of views) {
+            const message = view.messages.find(m => m.id === id)
+            if (message) return message
+        }
+        return null
+    }
     // A card retires off screen this long after its message left, if its copy never came.
     property int retireAfter: 24 * 3600 * 1000
-    // The previews asked of the reader, and the copies told, by Outbox id.
-    property var previewsAsked: ({})
+    // The copies told, by Outbox id.
     property var copiesTold: ({})
     // A send's copy is known: compositions that answer its pending id take the copy's id.
     signal copyFound(real pendingId, real copyId)
@@ -226,13 +260,19 @@ Item {
         change(r, { preview: { pendingId: answer.pendingId, messageId: answer.messageId, thread: answer.thread, view: answer.view } })
     }
     // Each reply asks for its preview at the ack, so its card and page are there at the launch; the
-    // preview goes with its send.
+    // preview goes with its send. The main reader asks for all, and its answer is the record's; a
+    // window's reader asks for its own thread's, for the page of the card it shows.
     function askPreviews() {
+        for (const view of views) askPreviewsOf(view)
+    }
+    function askPreviewsOf(view) {
+        const reader = view.reader
         if (!reader) return
-        const asked = Object.assign({}, previewsAsked)
+        const asked = Object.assign({}, view.previewsAsked)
         let changed = false
         for (const r of records) {
             if (r.mode !== "now" || !isReply(r.kind) || r.outbox < 0 || asked[r.outbox]) continue
+            if (view !== tracker && r.thread !== view.thread) continue
             asked[r.outbox] = true
             changed = true
             reader.previewOutbox(r.outbox)
@@ -243,7 +283,7 @@ Item {
             changed = true
             reader.forgetPreview(Number(outbox))
         }
-        if (changed) previewsAsked = asked
+        if (changed) view.previewsAsked = asked
     }
     // `r` shows as its own card: a same-account reply that left its countdown and whose preview
     // came. The row or the preview names the message it answers: a fast server can take the row
@@ -317,17 +357,17 @@ Item {
         return records.some(r => r.mode === "now" && isReply(r.kind) && r.thread === thread
             && r.shown !== "delivered" && r.shown !== "removed")
     }
-    // A card goes only where nobody sees it go: with its thread off screen, once the thread can
+    // A card goes only where nobody sees it go: with its thread in no reader, once the thread can
     // show the copy instead (the copy and its body are here, or it landed in another thread), or
     // a day after its message left.
     function retired(r) {
-        if (r.thread === thread) return false
+        if (views.some(v => v.thread === r.thread)) return false
         if ((r.copyThread ?? -1) >= 0 && r.copyThread !== r.thread) return true
         const loaded = (r.copyId ?? -1) >= 0 ? !r.copyLoading : !r.seenCopyLoading
         if (copyOf(r) >= 0 && loaded) return true
         return Date.now() - (r.deliveredAt || r.launchedAt) >= retireAfter
     }
-    // What the sends cover in the thread on screen: each send's mirror draft, and a card's copy.
+    // What the sends cover in each thread on screen: each send's mirror draft, and a card's copy.
     // A copy is the message with the send's Message-ID that is no draft (a large send through
     // Graph goes through a hidden draft with that ID: covered, never the copy), else, for a send
     // whose ID a server rewrote or that left with no Sent copy, a new message of yours dated within
@@ -335,10 +375,38 @@ Item {
     // the thread showed stays with the record, for when the thread is off screen.
     function publishCover() {
         const live = records.filter(r => r.mode === "now")
+        const matches = views.map(view => matchIn(view, live))
+        // Two readers of one thread can hold its copy at different times: one that has the body
+        // counts, so that the two never take turns.
+        const seen = {}
+        for (const match of matches)
+            for (const key of Object.keys(match.seen)) {
+                const copy = match.seen[key]
+                if (!seen[key] || (seen[key].id === copy.id && seen[key].loading && !copy.loading)) seen[key] = copy
+            }
+        if (records.some(r => seen[r.key] && (seen[r.key].id !== r.seenCopy || seen[r.key].loading !== r.seenCopyLoading)))
+            setRecords(records.map(r => seen[r.key] ? Object.assign({}, r, { seenCopy: seen[r.key].id, seenCopyLoading: seen[r.key].loading }) : r))
+        for (const { view, cards, covered } of matches) {
+            for (const r of cards) {
+                const copy = copyOf(recordFor(r.key))
+                if (copy >= 0) covered.add(copy)
+            }
+            const ids = view.messages.filter(m => covered.has(m.id)).map(m => m.id).sort((a, b) => a - b).join(",")
+            if (ids === view.coveredIds && view.shownFrom === view.messages) continue
+            view.shownFrom = view.messages
+            view.shownMessages = view.messages.filter(m => !covered.has(m.id))
+            if (ids !== view.coveredIds) view.coveredIds = ids
+        }
+        tellCopies()
+    }
+    // The cards of `view`'s thread, the ids they and the `live` sends' mirrors cover there, and the
+    // copy it shows of each, by key.
+    function matchIn(view, live) {
+        const messages = view.messages
         const covered = new Set()
         for (const m of messages)
             if (m.draft && !!m.draft_key && live.some(r => r.draftId === m.draft_key)) covered.add(m.id)
-        const cards = live.filter(r => hasCard(r) && r.thread === thread)
+        const cards = live.filter(r => hasCard(r) && r.thread === view.thread)
         const seen = {}
         const unmatched = []
         for (const r of cards) {
@@ -354,19 +422,7 @@ Item {
             const at = candidates.findIndex(m => !(r.baseIds ?? []).includes(m.id) && Math.abs(m.date - r.sentDate) <= 300)
             if (at >= 0) seen[r.key] = candidates.splice(at, 1)[0]
         }
-        if (cards.some(r => seen[r.key] && (seen[r.key].id !== r.seenCopy || seen[r.key].loading !== r.seenCopyLoading)))
-            setRecords(records.map(r => seen[r.key] ? Object.assign({}, r, { seenCopy: seen[r.key].id, seenCopyLoading: seen[r.key].loading }) : r))
-        for (const r of cards) {
-            const copy = copyOf(recordFor(r.key))
-            if (copy >= 0) covered.add(copy)
-        }
-        const ids = messages.filter(m => covered.has(m.id)).map(m => m.id).sort((a, b) => a - b).join(",")
-        if (ids !== coveredIds || shownFrom !== messages) {
-            shownFrom = messages
-            shownMessages = messages.filter(m => !covered.has(m.id))
-            if (ids !== coveredIds) coveredIds = ids
-        }
-        tellCopies()
+        return { view, cards, covered, seen }
     }
     // Each copy that a send learns, once.
     function tellCopies() {
@@ -403,7 +459,7 @@ Item {
             messageId: "", reply: -1, sentDate: 0, deliveredAt: 0, archived: false,
             detached: false, phase: "submitting", shown: "submitting", presented: "", lastLook: "sending",
             preview: null, previewFailed: false, seenCopy: -1, seenCopyLoading: true,
-            baseIds: state.thread >= 0 && state.thread === tracker.thread ? messages.map(m => m.id) : [],
+            baseIds: state.thread >= 0 ? views.find(v => v.thread === state.thread && v.messages.length)?.messages.map(m => m.id) ?? [] : [],
             copyId: -1, copyThread: -1, copyLoading: false
         }
         setRecords(records.concat([r]))

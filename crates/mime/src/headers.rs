@@ -23,7 +23,7 @@ fn header_block(raw: &[u8]) -> &[u8] {
 
 /// The header fields in order, as byte ranges of `raw`: the name, and the whole field with its
 /// continuation lines and line ends.
-fn fields(raw: &[u8]) -> Vec<(Range<usize>, Range<usize>)> {
+pub(crate) fn fields(raw: &[u8]) -> Vec<(Range<usize>, Range<usize>)> {
     let block = header_block(raw);
     let mut fields: Vec<(Range<usize>, Range<usize>)> = Vec::new();
     let mut start = 0;

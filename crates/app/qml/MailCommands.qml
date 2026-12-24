@@ -58,8 +58,13 @@ Item {
         showShortcuts: via => commands.openShortcuts(via)
         groups: () => {
             const shell = commands.shell
+            const select = []
+            if (shell.canSelectAll) select.push({id: "selectAll", label: qsTr("Select all"), icon: "check-square", kbd: Keymap.hint("mail.selectAll"), run: () => shell.selectAll()})
+            if (shell.canSelectUnread) select.push({id: "selectUnread", label: qsTr("Select unread"), icon: "check-square", run: () => shell.selectUnread()})
             const actions = [{id: "search", label: qsTr("Search"), icon: "search", kbd: Keymap.hint("workspace.search"), run: () => shell.listPane.search.input.forceActiveFocus()}]
+                .concat(select)
                 .concat(shell.folderGroupItems())
+                .concat(shell.paneItems())
                 .concat([{id: "shortcuts", label: qsTr("Keyboard shortcuts"), icon: "keyboard", kbd: Keymap.hint("workspace.shortcuts"), run: () => commands.openShortcuts("palette")}])
             const folders = [{id: "folder:-1:inbox:", label: qsTr("Unified Inbox"), icon: "inbox", run: () => shell.go(-1, "inbox", "")}]
             for (const a of shell.nav.accounts) {

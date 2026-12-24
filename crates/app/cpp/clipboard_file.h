@@ -13,3 +13,6 @@ QString hyperbox_app_clipboard_attachments();
 
 // Safe on the draft import worker.
 QString hyperbox_app_file_mime(const QString &path);
+
+// Puts text on the clipboard. Call on the GUI thread.
+void hyperbox_app_copy_text(const QString &text);

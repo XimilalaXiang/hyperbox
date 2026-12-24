@@ -68,6 +68,10 @@ QtObject {
     readonly property color danger: _palette.danger
     readonly property color dangerSoft: _palette.dangerSoft
     readonly property color dangerOnSoft: _palette.dangerOnSoft
+    readonly property color codeName: _palette.codeName
+    readonly property color codeAttr: _palette.codeAttr
+    readonly property color codeValue: _palette.codeValue
+    readonly property color codeMark: _palette.codeMark
     readonly property color warning: _palette.warning
     readonly property color success: _palette.success
     readonly property color star: _palette.star
@@ -166,6 +170,14 @@ QtObject {
     // Islands, as JetBrains: the chrome's content dims while the window is not active.
     property bool windowActive: true
     readonly property real navOpacity: islands && !windowActive ? 0.56 : 1
+
+    // The colors of a style that may not be the one in use, for its preview in Settings.
+    function styleColors(style) {
+        const p = _palette
+        if (style === "islands") return { ground: p.chrome, pane: p.island, reader: p.island, card: p.islandCard, selected: p.islandSelected }
+        if (style === "inverted") return { ground: p.invertedChrome, pane: p.invertedIsland, reader: p.invertedIsland, card: p.invertedIslandCard, selected: p.invertedIslandSelected }
+        return { ground: p.surface, pane: p.surface, reader: p.canvas, card: p.surfaceCard, selected: p.surfaceSelected }
+    }
 
     // An account's color (tone 1 … 12, AccountMark README); past twelve the colors repeat.
     readonly property list<color> accountColors: [acct1, acct2, acct3, acct4, acct5, acct6, acct7, acct8, acct9, acct10, acct11, acct12]
@@ -401,6 +413,10 @@ QtObject {
             danger: "#ffbbbd",
             dangerSoft: "#501e20",
             dangerOnSoft: "#ffc3c4",
+            codeName: "#a0dafb",
+            codeAttr: "#f4ca84",
+            codeValue: "#a1e3b7",
+            codeMark: "#eabff4",
             warning: "#f7c56b",
             success: "#94dbb9",
             star: "#ffc921",
@@ -549,6 +565,10 @@ QtObject {
             danger: "#83171d",
             dangerSoft: "#ffe3e1",
             dangerOnSoft: "#7c1119",
+            codeName: "#05436c",
+            codeAttr: "#573903",
+            codeValue: "#124c2c",
+            codeMark: "#60186f",
             warning: "#583f00",
             success: "#0a4d2e",
             star: "#a56a00",
@@ -697,6 +717,10 @@ QtObject {
             danger: "#ffbcbe",
             dangerSoft: "#501e20",
             dangerOnSoft: "#ffc3c4",
+            codeName: "#cdd7ad",
+            codeAttr: "#ebc1ec",
+            codeValue: "#f9c3b0",
+            codeMark: "#9fdee5",
             warning: "#f8c66c",
             success: "#b4fcd9",
             star: "#ffc921",
@@ -845,6 +869,10 @@ QtObject {
             danger: "#83171d",
             dangerSoft: "#ffe3e1",
             dangerOnSoft: "#7c1119",
+            codeName: "#34471e",
+            codeAttr: "#4e3553",
+            codeValue: "#5b3427",
+            codeMark: "#07494f",
             warning: "#583f00",
             success: "#0a4d2e",
             star: "#a56a00",

@@ -21,6 +21,9 @@
 //!   `Folders`, and any other answer is an error (the page comes again). A removal
 //!   is never a blind delete: a move that one folder's page gives before the other's would
 //!   otherwise lose the message.
+//! - A later round gives a changed message "with at least the updated properties" (Microsoft),
+//!   so an entry can hold the read mark alone. The sync then reads the whole message: a summary
+//!   made from the entry would empty the stored sender, subject and date.
 //! - With a sync window (`GraphMail::with_window`), a folder's first request asks
 //!   only for mail received on or after the window edge (`$filter=receivedDateTime ge …`, the
 //!   one filter Microsoft documents for message delta), and its delta link keeps that filter.
@@ -208,12 +211,21 @@ impl GraphMail {
         }
         let said = said(&body)?;
 
+        let headers = !state.no_headers;
         let folder = &mut state.folders[i];
         let mut changes = Vec::new();
         let mut removed = Vec::new();
         for (id, what) in said {
             match what {
                 Said::Live(message) => {
+                    let message = if message.is_whole() {
+                        *message
+                    } else if let Some(message) = self.whole(&id, headers).await? {
+                        message
+                    } else {
+                        changes.push(Change::Deleted { remote_id: id });
+                        continue;
+                    };
                     let received = message.received();
                     let arrived = folder.synced
                         && folder.inbox
@@ -311,13 +323,8 @@ impl GraphMail {
         let mut url = self
             .api
             .url(&["me", "mailFolders", folder, "messages", "delta"]);
-        let select = if headers {
-            format!("{},{}", message::SELECT, message::HEADERS)
-        } else {
-            message::SELECT.to_owned()
-        };
         url.query_pairs_mut()
-            .append_pair("$select", &select)
+            .append_pair("$select", &select(headers))
             .append_pair("$orderby", "receivedDateTime desc");
         if let Some(days) = self.window {
             let edge = format!("receivedDateTime ge {}", timestamp(window_edge(days)));
@@ -604,6 +611,26 @@ impl GraphMail {
         Err(error::folder_page_missing())
     }
 
+    /// The whole message `id`; `None` when Graph has it no more.
+    async fn whole(&self, id: &str, headers: bool) -> Result<Option<Message>> {
+        let mut url = self.api.url(&["me", "messages", id]);
+        url.query_pairs_mut()
+            .append_pair("$select", &select(headers));
+        let answer = self.api.send(&Request::get(url, Asked::Item)).await?;
+        if error::is_item_not_found(answer.status, &answer.body) {
+            return Ok(None);
+        }
+        if !answer.is_success() {
+            return Err(self.api.failure(&answer, Asked::Item).await);
+        }
+        let message: Message =
+            serde_json::from_slice(&answer.body).map_err(|_| error::unreadable())?;
+        if message.parent_folder_id.is_none() {
+            return Err(error::unreadable());
+        }
+        Ok(Some(message))
+    }
+
     /// What became of a message that left a folder: `Deleted` when Graph has it no more, else
     /// the folder it is in now.
     async fn removal(&self, id: &str) -> Result<Change> {
@@ -628,6 +655,15 @@ impl GraphMail {
             remote_id: id.into(),
             folders: vec![folder.ok_or_else(error::unreadable)?.to_owned()],
         })
+    }
+}
+
+/// The fields asked of a message; with `headers`, also the header list.
+fn select(headers: bool) -> String {
+    if headers {
+        format!("{},{}", message::SELECT, message::HEADERS)
+    } else {
+        message::SELECT.to_owned()
     }
 }
 

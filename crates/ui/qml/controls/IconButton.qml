@@ -20,6 +20,7 @@ T.Button {
     property bool active: false
     // Draws a state without input, for the gallery and the state matrix: hover | active | focus.
     property string forceState: ""
+    property real iconRotation: 0
     // On a card (message card, reply bar): hover and pressed use the card fills, as in CSS.
     property bool onCard: false
     // In a hovered row of keys (Settings › Keyboard: the + and the ×): the card's pressed fill shows
@@ -65,6 +66,7 @@ T.Button {
             name: control.icon.name
             size: control.iconSize
             color: control.foreground
+            rotation: control.iconRotation
         }
     }
 

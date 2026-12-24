@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::Error;
-use crate::audit::{GROUNDS, Palette, RULES, SEND_EDGES, SEND_TINT, ThemeColors, audit};
+use crate::audit::{CODE, GROUNDS, Palette, RULES, SEND_EDGES, SEND_TINT, ThemeColors, audit};
 use crate::color::{Oklch, parse_hex};
 use crate::color::{contrast, over};
 use crate::model::Tokens;
@@ -30,6 +30,10 @@ pub const VERSION: u64 = 1;
 pub struct Seed {
     pub accent: Option<Oklch>,
     pub neutral: Option<Oklch>,
+    /// The scheme's own syntax colors, in the order of [`CODE`], for raw mail. A popular scheme
+    /// publishes them and its stock theme keeps them; without them the engine turns Hyperbox's with
+    /// the accent.
+    pub code: Option<[Oklch; 4]>,
     /// Single-color edits: token name → `oklch(…)`.
     pub tokens: BTreeMap<String, String>,
 }
@@ -56,6 +60,7 @@ impl Theme {
                 accent: o.accent,
                 // The other version's ground lightness means nothing here: keep only the tint.
                 neutral: o.neutral.map(|n| Oklch { l: f64::NAN, ..n }),
+                code: None,
                 tokens: BTreeMap::new(),
             },
             (None, None) => Seed::default(),
@@ -71,6 +76,16 @@ impl Theme {
             }
             if let Some(n) = s.neutral.filter(|n| !n.l.is_nan()) {
                 m.insert("neutral".into(), Value::String(n.to_string()));
+            }
+            if let Some(code) = s.code {
+                let code = CODE.iter().zip(code);
+                m.insert(
+                    "code".into(),
+                    Value::Object(
+                        code.map(|(token, c)| (code_key(token).into(), c.to_string().into()))
+                            .collect(),
+                    ),
+                );
             }
             if !s.tokens.is_empty() {
                 m.insert(
@@ -102,6 +117,11 @@ impl Theme {
     }
 }
 
+/// The name of a syntax color in a theme file: `code-name` → `name`.
+fn code_key(token: &str) -> &str {
+    token.trim_start_matches("code-")
+}
+
 /// What a read of a theme file found besides the theme: things it ignored.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ReadNotes {
@@ -113,6 +133,7 @@ pub struct ReadNotes {
 struct FileSeed {
     accent: Option<String>,
     neutral: Option<String>,
+    code: Option<BTreeMap<String, String>>,
     #[serde(default)]
     tokens: BTreeMap<String, String>,
 }
@@ -176,7 +197,17 @@ pub fn read(text: &str, known: &[&str]) -> Result<(Theme, ReadNotes), Error> {
                 _ => notes.unknown_tokens += 1,
             }
         }
+        // A file with some of the four is a mistake: the engine makes all four, so they stay apart.
+        let code = f.code.and_then(|c| {
+            let read = CODE.map(|t| c.get(code_key(t)).and_then(|v| parse_color(v)));
+            let [Some(name), Some(attr), Some(value), Some(mark)] = read else {
+                notes.unknown_tokens += c.len();
+                return None;
+            };
+            Some([name, attr, value, mark])
+        });
         Ok(Some(Seed {
+            code,
             accent: color(&f.accent)?,
             neutral: color(&f.neutral)?,
             tokens,
@@ -234,7 +265,8 @@ pub fn derive(tokens: &Tokens, scheme: Scheme, seed: &Seed) -> Result<Made, Erro
         accent: seed.accent,
         neutral: seed.neutral.map(|n| (n.h, n.c)),
     };
-    let base_canvas = Oklch::parse(&build(tokens, scheme, &desktop, 0.0)?.colors["canvas"])?.l;
+    let base_canvas =
+        Oklch::parse(&build(tokens, scheme, &desktop, seed.code, 0.0)?.colors["canvas"])?.l;
     let (lo, hi) = ground_range(scheme);
     let full = match seed.neutral.map(|n| n.l) {
         Some(l) if (lo..=hi).contains(&l) => l - base_canvas,
@@ -247,7 +279,7 @@ pub fn derive(tokens: &Tokens, scheme: Scheme, seed: &Seed) -> Result<Made, Erro
         } else {
             full * k as f64 / steps as f64
         };
-        let made = build(tokens, scheme, &desktop, shift)?;
+        let made = build(tokens, scheme, &desktop, seed.code, shift)?;
         let fails = audit(&made.colors)?;
         Ok::<_, Error>(Made {
             colors: made.colors,
@@ -483,6 +515,7 @@ mod tests {
                     let seed = Seed {
                         accent: Some(Oklch::new(0.66, 0.14, hue as f64)),
                         neutral: Some(Oklch::new(ground, 0.02, hue as f64)),
+                        code: None,
                         tokens: BTreeMap::new(),
                     };
                     let made = derive(&t, scheme, &seed).unwrap();
@@ -502,6 +535,7 @@ mod tests {
         let seed = |l: f64| Seed {
             accent: Some(Oklch::new(0.7, 0.1, 220.0)),
             neutral: Some(Oklch::new(l, 0.02, 260.0)),
+            code: None,
             tokens: BTreeMap::new(),
         };
         let plain = derive(&t, Scheme::Dark, &seed(f64::NAN)).unwrap();
@@ -864,6 +898,7 @@ mod tests {
             dark: Some(Seed {
                 accent: Some(Oklch::new(0.7, 0.15, 30.0)),
                 neutral: Some(Oklch::new(0.25, 0.02, 30.0)),
+                code: None,
                 tokens: BTreeMap::new(),
             }),
             ..Theme::default()

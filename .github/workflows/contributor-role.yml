@@ -1,0 +1,36 @@
+# Tells a contributor once, on a merged pull request, that the Contributor role in Discord is theirs to claim.
+# The hyperbox-discord-relay Worker checks the claim; this only says where it is.
+# pull_request_target runs this file from main and never checks out the pull request's code.
+name: Contributor role
+
+on:
+  pull_request_target:
+    types: [closed]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  invite:
+    if: ${{ github.event.pull_request.merged && github.event.pull_request.author_association != 'OWNER' && github.event.pull_request.user.type != 'Bot' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const pr = context.payload.pull_request
+            const { owner, repo } = context.repo
+            const { data } = await github.rest.search.issuesAndPullRequests({
+              q: `repo:${owner}/${repo} is:pr is:merged author:${pr.user.login} commenter:app/github-actions in:comments "claim the Contributor role"`,
+              per_page: 1,
+            })
+            if (data.total_count > 0) return
+            await github.rest.issues.createComment({ owner, repo, issue_number: pr.number, body: [
+              'Thank you for your work on Hyperbox.',
+              '',
+              'You can now claim the Contributor role in the [Hyperbox Discord](https://discord.gg/SWndJDP7tn):',
+              '',
+              '1. In Discord, open User Settings, then Connections, and add your GitHub account.',
+              '2. In the Hyperbox server, open the server menu, then Linked Roles, and pick Contributor.',
+            ].join('\n') })

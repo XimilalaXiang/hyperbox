@@ -6,7 +6,8 @@ import "support"
 // Run by crates/app/tests/qml.rs. Select: every row of its README's interaction table
 // with real clicks and keys: a click, Space, Enter, Up and Down open the list on the value; Up,
 // Down, Home and End skip a disabled option; letters jump; Enter and a click choose and give the
-// focus back; a disabled option ignores its click; Esc keeps the value; Tab closes and moves on.
+// focus back; a disabled option ignores its click; Esc keeps the value and stays out of the window's
+// own Esc; Tab closes and moves on.
 // The field and inline looks per state, and a disabled Select does not open. The list is made on
 // the first open, not before.
 Item {
@@ -37,6 +38,9 @@ Item {
         return test.Window.activeFocusItem
     }
     TestEvent { id: events }
+    // The window behind the list has an Esc of its own, as Settings has.
+    property int windowEscapes: 0
+    Shortcut { sequence: "Esc"; onActivated: test.windowEscapes++ }
 
     property var chosen: []
 
@@ -131,6 +135,7 @@ Item {
                   check(select.value === 90 && test.chosen.length === 1, "Down only opens")
                   test.key(Qt.Key_Up)
                   test.key(Qt.Key_Escape)
+                  check(test.windowEscapes === 0, "Esc is the list's, not the window's")
               } },
             { what: "Esc closes with no change", until: () => !select.list.visible,
               then: () => {

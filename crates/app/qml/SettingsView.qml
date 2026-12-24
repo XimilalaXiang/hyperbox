@@ -46,6 +46,7 @@ AppFrame {
     // For tst_Settings.qml.
     readonly property alias nav: nav
     readonly property alias themeControl: pages.themeControl
+    readonly property alias styleControl: pages.styleControl
     readonly property alias layoutControl: pages.layoutControl
     readonly property alias densityControl: pages.densityControl
     readonly property alias accountList: pages.accountList
@@ -56,6 +57,7 @@ AppFrame {
     // The signature window for one address (artboard Signatures).
     signal signatureWindowRequested(real account, int tone, string address, string name)
     signal themeImportRequested(string source)
+    signal readingPaneChosen(string value)
     // An account was added from Settings, with the calendars it connected.
     signal added(string name, var calendars)
     // "Open Outbox" in the remove dialog.
@@ -141,6 +143,7 @@ AppFrame {
         onThemeEditRequested: (entry, copy) => root.themeEditRequested(entry, copy)
         onSignatureWindowRequested: (account, tone, address, name) => root.signatureWindowRequested(account, tone, address, name)
         onThemeImportRequested: source => root.themeImportRequested(source)
+        onReadingPaneChosen: v => root.readingPaneChosen(v)
         onAdded: (name, calendars) => root.added(name, calendars)
         onOpenOutbox: root.openOutbox()
         onBookingRequested: view => root.bookingRequested(view)

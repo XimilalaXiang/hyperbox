@@ -3,7 +3,7 @@ import Hyperbox.Ui
 
 // The mail's two-finger swipe (Hyperbox UI README "Motion": Swipe back, History swipe). AppShell
 // passes it the swipes that the content does not scroll with:
-// - compact, back from the thread or the list: the page follows the fingers (AppShell's stack
+// - one page at a time, back from the thread or the list: the page follows the fingers (AppShell's stack
 //   stills, `stack`);
 // - otherwise, back or forward through the history: a BackChevron comes in from the edge and
 //   arms at gesture-commit of the width; the page stays, and a release when armed runs the
@@ -30,7 +30,7 @@ Item {
 
     function begin(offset) {
         const back = offset > 0
-        if (stack.settling || (shell.compact && back && shell.page > 0 && navigation.backToParent)) {
+        if (stack.settling || (back && navigation.backToParent)) {
             mode = "stack"
             base = stack.beginDrag()
             move(offset)

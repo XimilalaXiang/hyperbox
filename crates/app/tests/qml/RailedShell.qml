@@ -16,7 +16,8 @@ Item {
         z: 1
         visible: shell.railShown
         anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
-        mailCount: shell.newTotal
+        mailCount: shell.sidebarTotal
+        countUnread: shell.countUnread
         accounts: shell.singleAccount ? [] : shell.sidebarAccounts
         scopeIndex: shell.scopeIndex
         panelShown: shell.panelShown

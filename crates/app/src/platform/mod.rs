@@ -11,12 +11,35 @@ use crate::tray::{NoTray, TrayBackend};
 pub mod folder;
 #[cfg(target_os = "linux")]
 pub mod linux;
+// The AppImage launcher integration is plain Unix file and process code (except the D-Bus call),
+// so non-Linux Unix test builds run its unit suite too.
+#[cfg(all(test, unix, not(target_os = "linux")))]
+#[allow(dead_code)]
+#[path = "linux/appimage.rs"]
+mod appimage_unix_tests;
 #[cfg(target_os = "macos")]
 pub mod macos;
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 mod other;
 #[cfg(windows)]
 pub mod windows;
+
+/// Who draws the top of the main window while the person hides the title bar (Settings ›
+/// Appearance). `WindowChrome.qml` does the title bar's work in every case but `System`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TitleBar {
+    /// The desktop decorates the window as it likes; the setting does not show.
+    System,
+    /// The content runs under the title bar, which keeps only its buttons (macOS). The top of
+    /// the app rail keeps their room.
+    SystemButtons,
+    /// The app draws the window buttons at the top-right corner (`WindowButtons.qml`); the
+    /// system keeps the window's frame: its resize edges, outline, corners and shadow (Windows).
+    AppButtons,
+    /// The app draws the window buttons and the frame too (`WindowEdge.qml`): a window without
+    /// a title bar has no frame at all there (Linux).
+    AppFrame,
+}
 
 /// What a double click on a window's title bar does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -152,15 +175,9 @@ pub trait Platform: Sync {
         false
     }
 
-    /// Whether the window's content can run under the system's title bar (macOS, Windows): Main
-    /// has no title bar row. On macOS the title bar keeps its buttons, and the app rail's top keeps
-    /// their room (`WindowChrome.qml`); on Windows the app draws them ([`app_window_buttons`]).
-    /// The person can keep the system's title bar (Settings › Appearance). Elsewhere the desktop
-    /// decorates the window.
-    ///
-    /// [`app_window_buttons`]: Platform::app_window_buttons
-    fn content_under_title_bar(&self) -> bool {
-        false
+    /// Who draws the top of the main window while the title bar is hidden.
+    fn title_bar(&self) -> TitleBar {
+        TitleBar::System
     }
 
     /// What a double click on the window's top edge does (`WindowChrome.qml`), where the app
@@ -169,18 +186,12 @@ pub trait Platform: Sync {
         TitleBarClick::Zoom
     }
 
-    /// Whether the app draws the window buttons itself, at the window's top-right corner, while
-    /// its content runs under the title bar (Windows: `WindowButtons.qml`). macOS keeps its own.
-    fn app_window_buttons(&self) -> bool {
-        false
-    }
-
     /// Where the app's maximize button is, in the window's logical pixels, so the system treats
     /// it as its own (Windows shows Snap Layouts over it). An empty rect while none shows.
     fn place_maximize_button(&self, _x: f64, _y: f64, _width: f64, _height: f64) {}
 
     /// Opens the window's system menu at a point in its logical pixels, where a right click on a
-    /// title bar opens it (Windows, where the app draws the title bar's place).
+    /// title bar opens it (Windows and Wayland, where the app draws the title bar's place).
     fn show_window_menu(&self, _x: f64, _y: f64) {}
 
     /// Native changes to the main window after QML made it and before it shows.

@@ -16,6 +16,8 @@ import Hyperbox.Ui
 // MailOnboard: an empty mailbox): "mail" with its mail cards, "empty" as the empty box alone (no
 // search results). The words then take the onboarding's type and spacing. Keep the icon for an
 // error or a wait: the scene says that all is well.
+// `room` is the height there is for it: in a low place, such as the list above the thread pane,
+// the words and the actions stay and the picture goes.
 T.Control {
     id: root
 
@@ -28,6 +30,8 @@ T.Control {
     property string body
     property var actions: []
     property Component extra: null
+    property real room: Infinity
+    readonly property bool low: room < (scene !== "" ? 380 : 280)
 
     signal actionClicked(int index)
 
@@ -95,7 +99,7 @@ T.Control {
         spacing: root.scene !== "" ? 6 : root.spacing
 
         Loader {
-            active: root.scene !== ""
+            active: root.scene !== "" && !root.low
             visible: active
             Layout.alignment: Qt.AlignHCenter
             Layout.bottomMargin: 10
@@ -109,7 +113,7 @@ T.Control {
         }
         Rectangle {
             // .hb-empty__icon: a 40 px tile, margin-bottom 6px.
-            visible: root.scene === ""
+            visible: root.scene === "" && !root.low
             Layout.alignment: Qt.AlignHCenter
             Layout.bottomMargin: 6
             implicitWidth: 40

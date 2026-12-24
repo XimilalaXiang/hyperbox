@@ -206,7 +206,8 @@ jobs:
             /p/appimage/smoke.sh "/dist/appimage/Hyperbox-$VERSION-linux-${{ matrix.arch }}.AppImage"
       # The release's files of this architecture: the AppImage, this version's update packages and
       # the feed (releases.linux-<arch>.json) that installed AppImages read (docs/adr/0017), and the
-      # AUR tarball. The earlier release's full package (downloaded for the delta) stays out.
+      # AUR tarball. The earlier release's full package (downloaded for the delta) stays out. The
+      # .zsync file lets AppImage managers download only the changed parts (docs/release.md).
       - name: The release files
         run: |
           mkdir files
@@ -217,6 +218,9 @@ jobs:
             cp "$f" files/
           done
           cp dist/hyperbox-"$VERSION"-*.tar.gz files/
+          sudo apt-get update -qq && sudo apt-get install -y -qq zsync
+          appimage="Hyperbox-$VERSION-linux-${{ matrix.arch }}.AppImage"
+          (cd files && zsyncmake -u "$appimage" "$appimage")
           (cd files && sha256sum -- * | tee "../dist/SHA256SUMS-${{ matrix.arch }}")
       - name: Upload to the draft release
         if: ${{ !inputs.dry_run }}

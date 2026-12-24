@@ -1,4 +1,4 @@
-#include "window_frame.h"
+#include "window_chrome.h"
 
 #include <QtCore/QPointer>
 #include <QtCore/QRectF>
@@ -9,6 +9,11 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <windowsx.h>
+
+// The app draws the window buttons itself (WindowButtons.qml) while the window has
+// Qt::ExpandedClientAreaHint. This keeps the system's part of the frame: the resize edges, and the
+// maximize button as Windows knows it (its Snap Layouts flyout on hover), whose hover the QML button
+// still shows. Qt's own title bar (a layered child window with its buttons) stays hidden.
 
 namespace {
 
@@ -117,16 +122,16 @@ LRESULT CALLBACK frameProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam
 
 } // namespace
 
-void hyperbox_app_window_frame_follow(QQmlApplicationEngine &engine)
+void hyperbox_app_window_chrome_follow(QQmlApplicationEngine &engine)
 {
     mainWindow = qobject_cast<QWindow *>(engine.rootObjects().value(0));
     if (!mainWindow)
         return;
     SetWindowSubclass(reinterpret_cast<HWND>(mainWindow->winId()), frameProc, 1, 0);
-    hyperbox_app_window_frame_apply();
+    hyperbox_app_window_chrome_apply();
 }
 
-void hyperbox_app_window_frame_apply()
+void hyperbox_app_window_chrome_apply()
 {
     if (!mainWindow)
         return;
@@ -139,12 +144,12 @@ void hyperbox_app_window_frame_apply()
     onMaximize = false;
 }
 
-void hyperbox_app_window_frame_maximize_button(double x, double y, double width, double height)
+void hyperbox_app_window_chrome_maximize_button(double x, double y, double width, double height)
 {
     maximizeButton = QRectF(x, y, width, height);
 }
 
-void hyperbox_app_window_frame_system_menu(double x, double y)
+void hyperbox_app_window_chrome_menu(double x, double y)
 {
     if (!mainWindow)
         return;

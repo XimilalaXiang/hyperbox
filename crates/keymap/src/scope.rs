@@ -17,6 +17,8 @@ pub enum Scope {
     Compose,
     /// The signature editor's window.
     Signature,
+    /// The window of a message's source (View original), with its find field.
+    Original,
     /// A booking page that saves or confirms (Settings › Booking, the booking panel).
     Booking,
     /// A text editor with formats, while it has the focus (in a composer, the signature editor).
@@ -36,7 +38,12 @@ impl Scope {
     pub fn level(self) -> u8 {
         match self {
             Scope::App => 0,
-            Scope::Mail | Scope::Calendar | Scope::Compose | Scope::Signature | Scope::Booking => 1,
+            Scope::Mail
+            | Scope::Calendar
+            | Scope::Compose
+            | Scope::Signature
+            | Scope::Original
+            | Scope::Booking => 1,
             Scope::Editor | Scope::Attachment | Scope::Preview | Scope::Dialog => 2,
             Scope::MenuBar => 3,
         }
@@ -47,7 +54,7 @@ impl Scope {
     pub fn types_text(self) -> bool {
         matches!(
             self,
-            Scope::Compose | Scope::Editor | Scope::Signature | Scope::Booking
+            Scope::Compose | Scope::Editor | Scope::Signature | Scope::Original | Scope::Booking
         )
     }
 
@@ -83,6 +90,8 @@ impl Scope {
             || pair(Attachment, Compose)
             || pair(Preview, Mail)
             || pair(Preview, Compose)
+            // A part of the message opens in the previewer there.
+            || pair(Preview, Original)
             // The event card's Edit and the booking panel inside it.
             || pair(Booking, Calendar)
     }

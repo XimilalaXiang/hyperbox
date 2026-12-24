@@ -335,9 +335,9 @@ Item {
 
         // ShortcutSheet: the design's groups and the composer's keys; Tab reaches Close; Esc closes it.
         sheet = make(`ShortcutSheet {}`)
-        check(sheet.groups.map(g => g.title + " " + g.rows.length).join() === "Navigate 12,Act 9,Write 11,Format 13", "four groups: Navigate, Act, Write, Format")
+        check(sheet.groups.map(g => g.title + " " + g.rows.length).join() === "Navigate 14,Act 10,Write 11,Format 13", "four groups: Navigate, Act, Write, Format")
         const keys = [].concat(...sheet.groups.map(g => g.rows)).map(r => r[0] + " " + r[1])
-        for (const want of ["Next / previous J K", "Go to account 1–9 G 1–9", "Delete # Delete", "Reply to list Ctrl Shift L", "Send later Ctrl Shift L", "Send and archive Ctrl Alt Enter", "Bold Ctrl B", "Strikethrough Ctrl Shift X",
+        for (const want of ["Next / previous J K", "Go to account 1–9 G 1–9", "Delete # Delete", "View original Ctrl U", "Reply to list Ctrl Shift L", "Send later Ctrl Shift L", "Send and archive Ctrl Alt Enter", "Bold Ctrl B", "Strikethrough Ctrl Shift X",
                             "Link Ctrl K", "Remove formatting Ctrl \\", "Quote Ctrl Shift 9", "Paste as text Ctrl Shift V"])
             check(keys.includes(want), "the sheet lists " + want)
         sheet.open()

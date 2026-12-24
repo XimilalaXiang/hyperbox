@@ -907,11 +907,12 @@ fn unsupported(status: StatusCode) -> bool {
 }
 
 /// Additional client statuses that refuse an initial empty-token `sync-collection` REPORT
-/// (when a token is present, 412 is handled as `CursorExpired` first).
+/// (when a token is present, 412 is handled as `CursorExpired` first, and 404 still fails
+/// as `NotFound` for a deleted or renamed collection).
 fn unsupported_initial(status: StatusCode) -> bool {
     matches!(
         status,
-        StatusCode::PRECONDITION_FAILED | StatusCode::UNPROCESSABLE_ENTITY
+        StatusCode::NOT_FOUND | StatusCode::PRECONDITION_FAILED | StatusCode::UNPROCESSABLE_ENTITY
     )
 }
 

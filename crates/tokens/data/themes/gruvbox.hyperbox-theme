@@ -5,10 +5,22 @@
   "author": "Pavel Pertsev",
   "dark": {
     "accent": "oklch(0.7311 0.1820 51.7)",
-    "neutral": "oklch(0.2768 0.0000 0.0)"
+    "neutral": "oklch(0.2768 0.0000 0.0)",
+    "code": {
+      "name": "#83a598",
+      "attr": "#fabd2f",
+      "value": "#b8bb26",
+      "mark": "#d3869b"
+    }
   },
   "light": {
     "accent": "oklch(0.5126 0.1616 39.3)",
-    "neutral": "oklch(0.9555 0.0555 96.2)"
+    "neutral": "oklch(0.9555 0.0555 96.2)",
+    "code": {
+      "name": "#076678",
+      "attr": "#b57614",
+      "value": "#79740e",
+      "mark": "#8f3f71"
+    }
   }
 }

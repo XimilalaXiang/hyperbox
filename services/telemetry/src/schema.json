@@ -19,6 +19,7 @@
     "theme": ["hyperbox", "desktop", "stock", "custom"],
     "theme_light": "bool",
     "layout": ["classic", "islands", "inverted"],
+    "reading_pane": ["right", "bottom"],
     "motion": ["system", "full", "reduced"],
     "density": ["compact", "comfortable"],
     "previews": "bool",

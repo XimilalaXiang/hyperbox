@@ -73,7 +73,10 @@ QtObject {
         { action: "mail.selectUp", label: qsTr("Select the previous") },
         { action: "mail.selectAll", label: qsTr("Select all"), note: qsTr("While the list has the focus.") },
         { action: "mail.details", label: qsTr("Message details") },
+        { action: "mail.viewOriginal", label: qsTr("View original") },
         { action: "mail.viewOptions", label: qsTr("View options") },
+        { action: "mail.togglePane", label: qsTr("Open or close the pane"), note: qsTr("In full view, from the list to the thread and back.") },
+        { action: "mail.toggleFullView", label: qsTr("Full view") },
         { action: "mail.goInbox", label: qsTr("Go to Unified Inbox") },
         { action: "mail.goStarred", label: qsTr("Go to Starred") },
         { action: "mail.goSent", label: qsTr("Go to Sent") },
@@ -120,6 +123,11 @@ QtObject {
         { action: "signature.save", label: qsTr("Save") },
         { action: "signature.askAi", label: qsTr("Ask AI") },
         { action: "signature.toggleHtml", label: qsTr("HTML view") },
+        { action: "original.find", label: qsTr("Find in source") },
+        { action: "original.findNext", label: qsTr("Next match") },
+        { action: "original.findPrevious", label: qsTr("Previous match") },
+        { action: "original.save", label: qsTr("Save as .eml") },
+        { action: "original.copySource", label: qsTr("Copy source") },
         { action: "dialog.confirm", label: qsTr("Confirm a dialog"), note: qsTr("Where a plain Enter is not safe."), verb: qsTr("confirms the dialog") },
         { action: "booking.save", label: qsTr("Save booking settings") },
         { action: "booking.confirm", label: qsTr("Confirm a booking") },
@@ -152,7 +160,7 @@ QtObject {
                     "workspace.account4", "workspace.account5", "workspace.account6", "workspace.account7", "workspace.account8", "workspace.account9"] },
         { name: qsTr("Mail"), word: qsTr("mail"), sub: qsTr("In the mail list and the reader."),
           actions: ["mail.open", "mail.archive", "mail.delete", "mail.star", "mail.toggleRead", "mail.move", "mail.select", "mail.selectDown",
-                    "mail.selectUp", "mail.selectAll", "mail.details", "mail.viewOptions", "mail.goInbox", "mail.goStarred", "mail.goSent",
+                    "mail.selectUp", "mail.selectAll", "mail.details", "mail.viewOriginal", "mail.viewOptions", "mail.togglePane", "mail.toggleFullView", "mail.goInbox", "mail.goStarred", "mail.goSent",
                     "mail.goDrafts", "mail.goArchive", "mail.compose", "mail.reply", "mail.replyAll", "mail.replyList", "mail.forward"] },
         { name: qsTr("Calendar"), word: qsTr("calendar"), sub: "",
           actions: ["calendar.newEvent", "calendar.today", "calendar.dayView", "calendar.weekView", "calendar.monthView", "calendar.editEvent"] },
@@ -165,6 +173,8 @@ QtObject {
           actions: ["attachment.save", "attachment.copy", "attachment.openInApp", "preview.actualSize", "preview.playPause", "preview.fullScreen", "preview.saveAll"] },
         { name: qsTr("Signature editor"), word: qsTr("signature editor"), sub: qsTr("A key that types text needs %1.").arg(typingMods),
           actions: ["signature.save", "signature.askAi", "signature.toggleHtml"] },
+        { name: qsTr("Original message"), word: qsTr("original message"), sub: qsTr("In the window of View original. A key that types text needs %1.").arg(typingMods),
+          actions: ["original.find", "original.findNext", "original.findPrevious", "original.save", "original.copySource"] },
         { name: qsTr("Dialogs and booking"), word: qsTr("dialogs and booking"), sub: qsTr("In a dialog, one press only. In a booking form, a key that types text needs %1.").arg(typingMods),
           actions: ["dialog.confirm", "booking.save", "booking.confirm"] },
     ]
@@ -185,6 +195,7 @@ QtObject {
             mail: qsTr("in mail"), calendar: qsTr("in the calendar"), compose: qsTr("in a message you write"),
             editor: qsTr("in the text editor"), attachment: qsTr("on a focused attachment or in the previewer"),
             preview: qsTr("in the previewer"), dialog: qsTr("in a dialog"), signature: qsTr("in the signature editor"),
+            original: qsTr("in the window of View original"),
             booking: qsTr("in a booking form"), menuBar: qsTr("in the menu bar")
         }
         return place[scopes[0]] ?? ""
@@ -219,6 +230,10 @@ QtObject {
             return qsTr("Your %1 %2 %3, not %4.").arg(key).arg(verb(action)).arg(notePlace(action)).arg(label(s.action))
         return qsTr("Your %1 %2 %3.").arg(key).arg(verb(s.action)).arg(notePlace(s.action))
     }
+
+    // The note of a key of one's own that the preset has built in for the same action: its line says
+    // only "Built-in", and Reset all removes it.
+    function savedNote(keys) { return qsTr("%1 is also a key of your own.").arg(capOf(keys)) }
 
     // The recorder's line for `status` (KeyRecorder.status) on `action`: { text, tone, offer }.
     function recorderLine(status, action, presses) {
@@ -338,8 +353,17 @@ QtObject {
         return danger(runs + ". " + another)
     }
 
-    // A problem line (a saved key that did not load): { keys (presses, empty for "Unreadable"),
-    // text }.
+    // The name of a preset: a product's, never translated.
+    function presetName(id) { return Keymap.presets.find(p => p.id === id)?.name ?? "" }
+
+    // What the problems have in common: "aside" (a preset's key blocks each), "load" (none loaded)
+    // or "mixed".
+    function problemKind(problems) {
+        const aside = problems.filter(p => p.aside).length
+        return aside === 0 ? "load" : aside === problems.length ? "aside" : "mixed"
+    }
+    // A problem line (a saved key that does not work, or that a preset would set aside): { presses
+    // (empty for "Unreadable"), text }.
     function problemLine(problem) {
         if (problem.reason === "unreadable")
             return { presses: [], text: qsTr("Hyperbox cannot read this saved key.") }
@@ -355,7 +379,9 @@ QtObject {
         case "clash":
             if (c && c.kind === "prefix" && c.shorter)
                 return say(qsTr("this key starts other keys, such as %1 on %2.").arg(cap(c.presses)).arg(label(c.action)))
-            if (c && c.builtIn) return say(qsTr("%1 now uses this key.").arg(label(c.action)))
+            if (c && c.kind === "prefix")
+                return say(qsTr("%1 runs %2 first.").arg(cap(c.presses)).arg(label(c.action)))
+            if (c && c.builtIn) return say(qsTr("%1 uses this key.").arg(label(c.action)))
             if (c) return say(qsTr("your key for %1 uses this key.").arg(label(c.action)))
             return say(qsTr("another key uses this key."))
         case "reserved": return say(qsTr("text fields and lists now keep this key."))
@@ -371,6 +397,7 @@ QtObject {
     function problemRemoveName(problem) {
         if (problem.reason === "unreadable") return qsTr("Remove a saved key that did not load")
         if (problem.presses.length === 0) return qsTr("Remove a key for %1 that did not load").arg(label(problem.action))
+        if (problem.aside) return qsTr("Remove %1, a key that is set aside").arg(spoken(problem.presses))
         return qsTr("Remove %1, a key that did not load").arg(spoken(problem.presses))
     }
 }

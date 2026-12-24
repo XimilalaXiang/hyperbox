@@ -5,10 +5,22 @@
   "author": "Rosé Pine",
   "dark": {
     "accent": "oklch(0.7760 0.0945 305.0)",
-    "neutral": "oklch(0.2134 0.0255 291.1)"
+    "neutral": "oklch(0.2134 0.0255 291.1)",
+    "code": {
+      "name": "#9ccfd8",
+      "attr": "#c4a7e7",
+      "value": "#f6c177",
+      "mark": "#ebbcba"
+    }
   },
   "light": {
     "accent": "oklch(0.6171 0.0738 305.7)",
-    "neutral": "oklch(0.9699 0.0113 71.9)"
+    "neutral": "oklch(0.9699 0.0113 71.9)",
+    "code": {
+      "name": "#56949f",
+      "attr": "#907aa9",
+      "value": "#ea9d34",
+      "mark": "#d7827e"
+    }
   }
 }

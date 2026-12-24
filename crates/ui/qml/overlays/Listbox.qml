@@ -80,7 +80,8 @@ T.Popup {
     padding: 4
     margins: Theme.space2
     focus: true
-    closePolicy: T.Popup.CloseOnPressOutside | T.Popup.CloseOnPressOutsideParent
+    // CloseOnEscape keeps the window's own Esc off while the list is open (in Settings it goes back).
+    closePolicy: T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutside | T.Popup.CloseOnPressOutsideParent
 
     contentItem: ListView {
         id: list

@@ -3,15 +3,17 @@
 //! file (docs/adr/0009) and the icons into the data home, with the AppImage's path. A file that is
 //! already right is not written again, so a normal start writes nothing.
 //!
-//! The installer (`packaging/install.sh`) runs `--register`, which does only this and e"$@"its, so the
-//! launcher entry is there before the first start.
+//! The installer (`packaging/install.sh`) runs `--register`, which writes the files, finishes the
+//! desktop cache and D-Bus refreshes, and exits, so the launcher entry works before the first start.
 //!
 //! A desktop entry that another install wrote (from source, docs/install.md) has no
 //! [`MARKER`] and stays: the AppImage does not take over the launcher of another binary.
 
+use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use hyperbox_core::profile;
 use hyperbox_desktop::notifications::APP_ID;
@@ -57,12 +59,29 @@ pub enum Integration {
     Failed,
 }
 
-/// Writes what is missing or out of date in `data_home`. Failures are logged; the app still runs.
+/// Writes what is missing or out of date in `data_home`, and runs any needed desktop refresh off
+/// this thread. Failures are logged; the app still runs.
 pub fn integrate(app: &AppImage, data_home: &Path) -> Integration {
-    let icons = icons(&app.dir.join("usr/share/icons/hicolor"))
+    install(&app.path, appimage_icons(app), data_home)
+}
+
+/// `--register`: writes what is missing or out of date in `data_home`, refreshes the session bus,
+/// icon cache and desktop database even when the files already match (so a rerun repairs a stale
+/// desktop state), and waits for those refreshes to finish before returning.
+pub fn register(app: &AppImage, data_home: &Path) -> Integration {
+    install_with(
+        &app.path,
+        appimage_icons(app),
+        data_home,
+        Mode::Register,
+        |data_home, refresh| refresh_desktop(&data_home, refresh),
+    )
+}
+
+fn appimage_icons(app: &AppImage) -> impl Iterator<Item = (PathBuf, Vec<u8>)> {
+    icons(&app.dir.join("usr/share/icons/hicolor"))
         .into_iter()
-        .filter_map(|(rel, from)| Some((rel, fs::read(from).ok()?)));
-    install(&app.path, icons, data_home)
+        .filter_map(|(rel, from)| Some((rel, fs::read(from).ok()?)))
 }
 
 /// Installs the launcher files of the program at `path` in `data_home`: the desktop entry, the
@@ -73,6 +92,56 @@ pub fn install(
     icons: impl Iterator<Item = (PathBuf, Vec<u8>)>,
     data_home: &Path,
 ) -> Integration {
+    install_with(
+        path,
+        icons,
+        data_home,
+        Mode::OnStart,
+        |data_home, refresh| {
+            refresh_desktop(&data_home, refresh);
+        },
+    )
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mode {
+    /// Normal app start: refresh only what changed (or a stale icon cache), off this thread.
+    OnStart,
+    /// `--register` from the installer: refresh the desktop caches too when the files already
+    /// match, and finish before exiting.
+    Register,
+}
+
+/// Desktop caches and services to refresh after writing the launcher files.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Refresh {
+    /// Reload the session bus (`org.freedesktop.DBus.ReloadConfig`) so `dbus-broker` sees the
+    /// new or updated `.service` file without waiting for the next login.
+    dbus_service: bool,
+    /// Refresh `icons/hicolor` (rebuild an existing `icon-theme.cache` or update the theme
+    /// folder's mtime) so launchers see the installed icons.
+    icons: bool,
+    /// Update `applications/mimeinfo.cache` with `update-desktop-database` so `xdg-open` finds
+    /// the `mailto:` and `hyperbox:` handlers.
+    desktop_database: bool,
+}
+
+impl Refresh {
+    fn is_empty(&self) -> bool {
+        !self.dbus_service && !self.icons && !self.desktop_database
+    }
+}
+
+fn install_with<R>(
+    path: &Path,
+    icons: impl Iterator<Item = (PathBuf, Vec<u8>)>,
+    data_home: &Path,
+    mode: Mode,
+    run_refresh: R,
+) -> Integration
+where
+    R: FnOnce(PathBuf, Refresh) + Send + 'static,
+{
     let Some(path) = path.to_str().filter(|p| quotable(p)) else {
         log::warn!(
             "the program's path has a character that a desktop entry cannot hold \
@@ -81,50 +150,197 @@ pub fn install(
         );
         return Integration::Failed;
     };
-    let entry = data_home.join(format!("applications/{APP_ID}.desktop"));
-    if let Ok(text) = fs::read_to_string(&entry)
+    let entry_path = data_home.join(format!("applications/{APP_ID}.desktop"));
+    if let Ok(text) = fs::read_to_string(&entry_path)
         && !ours(&text, path)
     {
         return Integration::OtherInstall;
     }
+    let hicolor = data_home.join("icons/hicolor");
+    let service_path = data_home.join(format!("dbus-1/services/{APP_ID}.service"));
     let service = format!("[D-BUS Service]\nName={APP_ID}\nExec=\"{path}\" --background\n");
-    let files = [
-        (
-            data_home.join(format!("dbus-1/services/{APP_ID}.service")),
-            service.into_bytes(),
-        ),
-        (entry, desktop_entry(path).into_bytes()),
-    ];
-    let icons = icons.map(|(rel, bytes)| (data_home.join("icons/hicolor").join(rel), bytes));
-    // The desktop entry goes last: it is what the launcher shows, and it names the others.
+    let entry = desktop_entry(path);
+
     let mut outcome = Integration::Done;
-    let mut changed = false;
-    for (file, bytes) in icons.chain(files) {
+    let mut icons_changed = false;
+    let mut installed_icons = Vec::new();
+    for (rel, bytes) in icons {
+        let file = hicolor.join(rel);
         match write_if_changed(&file, &bytes) {
-            Ok(wrote) => changed |= wrote,
+            Ok(wrote) => {
+                icons_changed |= wrote;
+                installed_icons.push(file);
+            }
             Err(e) => {
                 log::warn!("cannot write {}: {e}", file.display());
                 outcome = Integration::Failed;
             }
         }
     }
-    if changed {
-        index_handlers(data_home.join("applications"));
+
+    let mut service_ok = false;
+    let mut service_changed = false;
+    match write_if_changed(&service_path, service.as_bytes()) {
+        Ok(wrote) => {
+            service_ok = true;
+            service_changed = wrote;
+        }
+        Err(e) => {
+            log::warn!("cannot write {}: {e}", service_path.display());
+            outcome = Integration::Failed;
+        }
+    }
+
+    // The desktop entry goes last: it is what the launcher shows, and it names the others.
+    let mut entry_ok = false;
+    let mut entry_changed = false;
+    match write_if_changed(&entry_path, entry.as_bytes()) {
+        Ok(wrote) => {
+            entry_ok = true;
+            entry_changed = wrote;
+        }
+        Err(e) => {
+            log::warn!("cannot write {}: {e}", entry_path.display());
+            outcome = Integration::Failed;
+        }
+    }
+
+    let refresh = Refresh {
+        dbus_service: service_changed || (mode == Mode::Register && service_ok),
+        icons: !installed_icons.is_empty()
+            && (icons_changed
+                || mode == Mode::Register
+                || icon_cache_is_stale(&hicolor, &installed_icons)),
+        desktop_database: entry_changed || (mode == Mode::Register && entry_ok),
+    };
+    if !refresh.is_empty() {
+        let data_home = data_home.to_owned();
+        match mode {
+            Mode::OnStart => {
+                std::thread::spawn(move || run_refresh(data_home, refresh));
+            }
+            Mode::Register => run_refresh(data_home, refresh),
+        }
     }
     outcome
 }
 
+fn refresh_desktop(data_home: &Path, refresh: Refresh) {
+    refresh_desktop_with(data_home, refresh, None, reload_dbus_session);
+}
+
+fn refresh_desktop_with(
+    data_home: &Path,
+    refresh: Refresh,
+    path_env: Option<&OsStr>,
+    reload_dbus: impl FnOnce() -> Result<(), String>,
+) {
+    if refresh.dbus_service
+        && let Err(e) = reload_dbus()
+    {
+        log::warn!("cannot reload the D-Bus session bus: {e}");
+    }
+    if refresh.icons {
+        refresh_icon_cache(&data_home.join("icons/hicolor"), path_env);
+    }
+    if refresh.desktop_database {
+        index_handlers(&data_home.join("applications"), path_env);
+    }
+}
+
+fn reload_dbus_session() -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        hyperbox_desktop::linux::application::reload_service_files().map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Ok(())
+    }
+}
+
+/// True when `hicolor/icon-theme.cache` exists, GTK still trusts it (`dir_mtime <= cache_mtime`),
+/// and at least one installed icon is newer than the cache. That leaves the launcher with a blank
+/// icon even after a reboot until the cache is rebuilt or invalidated.
+fn icon_cache_is_stale(hicolor: &Path, icons: &[PathBuf]) -> bool {
+    let Ok(cache_mtime) = fs::metadata(hicolor.join("icon-theme.cache")).and_then(|m| m.modified())
+    else {
+        return false;
+    };
+    let dir_mtime = fs::metadata(hicolor).and_then(|m| m.modified()).ok();
+    if dir_mtime.is_some_and(|dir| whole_secs(dir) > whole_secs(cache_mtime)) {
+        return false;
+    }
+    icons.iter().any(|icon| {
+        fs::metadata(icon)
+            .and_then(|m| m.modified())
+            .is_ok_and(|mtime| mtime > cache_mtime)
+    })
+}
+
+fn whole_secs(time: SystemTime) -> u64 {
+    time.duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Refreshes `hicolor` so launchers (GNOME Shell, GTK, KDE) pick up new or replaced icons.
+///
+/// When `icon-theme.cache` exists, GTK trusts it while `cache.mtime >= hicolor.mtime` and skips
+/// scanning the icon subfolders. Rebuilding it with `gtk-update-icon-cache` (or
+/// `gtk4-update-icon-cache`) puts the new icons in the cache; without either tool, bumping
+/// `hicolor`'s mtime past the cache's makes GTK ignore the stale cache. When no cache exists,
+/// touching `hicolor` notifies desktops per the Icon Theme Specification without creating a cache
+/// file that could hide icons installed later by other apps.
+fn refresh_icon_cache(hicolor: &Path, path_env: Option<&OsStr>) {
+    let cache = hicolor.join("icon-theme.cache");
+    if let Ok(cache_mtime) = fs::metadata(&cache).and_then(|m| m.modified()) {
+        let args = [
+            OsStr::new("-f"),
+            OsStr::new("-t"),
+            OsStr::new("-q"),
+            hicolor.as_os_str(),
+        ];
+        let rebuilt = ["gtk-update-icon-cache", "gtk4-update-icon-cache"]
+            .into_iter()
+            .any(|tool| run_tool(tool, &args, path_env));
+        if !rebuilt {
+            // GTK compares whole-second `st_mtime`, so bump at least one full second past the
+            // stale cache's mtime.
+            let target = SystemTime::now().max(cache_mtime + Duration::from_secs(1));
+            touch_dir(hicolor, target);
+        }
+    } else if hicolor.is_dir() {
+        touch_dir(hicolor, SystemTime::now());
+    }
+}
+
 /// `xdg-open` finds the app for a `hyperbox:` link in the folder's `mimeinfo.cache`, which
-/// `update-desktop-database` writes. Best effort, off this thread: without the tool, desktops
-/// that read the entries themselves (GIO, the portal) still find it.
-fn index_handlers(applications: PathBuf) {
-    std::thread::spawn(move || {
-        let _ = std::process::Command::new("update-desktop-database")
-            .arg(&applications)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-    });
+/// `update-desktop-database` writes. Best effort: without the tool, desktops that read the entries
+/// themselves (GIO, the portal) still find it.
+fn index_handlers(applications: &Path, path_env: Option<&OsStr>) {
+    let _ = run_tool(
+        "update-desktop-database",
+        &[applications.as_os_str()],
+        path_env,
+    );
+}
+
+fn run_tool(program: &str, args: &[&OsStr], path_env: Option<&OsStr>) -> bool {
+    let mut cmd = std::process::Command::new(program);
+    cmd.args(args)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    if let Some(path) = path_env {
+        cmd.env("PATH", path);
+    }
+    cmd.status().is_ok_and(|s| s.success())
+}
+
+fn touch_dir(dir: &Path, time: SystemTime) {
+    let result = fs::File::open(dir).and_then(|f| f.set_modified(time));
+    if let Err(e) = result {
+        log::warn!("cannot update timestamp of {}: {e}", dir.display());
+    }
 }
 
 /// An entry that this AppImage wrote: it has the [`MARKER`], or it names the AppImage (a tool that
@@ -258,11 +474,35 @@ mod tests {
         }
 
         fn run(&self, path: &str) -> Integration {
+            self.run_with(path, Mode::OnStart).0
+        }
+
+        fn run_with(&self, path: &str, mode: Mode) -> (Integration, Option<Refresh>) {
+            use std::sync::{Arc, Mutex};
             let app = AppImage {
                 path: path.into(),
                 dir: self.mount.clone(),
             };
-            integrate(&app, &self.data)
+            let planned = Arc::new(Mutex::new(None));
+            let (tx, rx) = std::sync::mpsc::channel();
+            let slot = Arc::clone(&planned);
+            let outcome = install_with(
+                &app.path,
+                appimage_icons(&app),
+                &self.data,
+                mode,
+                move |_, refresh| {
+                    *slot.lock().unwrap() = Some(refresh);
+                    let _ = tx.send(());
+                },
+            );
+            if mode == Mode::OnStart {
+                // Wait for the spawned refresh thread (if any) before returning so tests never
+                // race with `TempDir::drop`.
+                let _ = rx.recv_timeout(Duration::from_secs(2));
+            }
+            let refresh = planned.lock().unwrap().take();
+            (outcome, refresh)
         }
 
         fn read(&self, rel: &str) -> String {
@@ -515,5 +755,269 @@ mod tests {
                 "{path}"
             );
         }
+    }
+
+    fn write_script(path: &Path, body: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn first_start_plans_all_refreshes_and_unmoved_healthy_start_plans_none() {
+        let s = Setup::new();
+        let (outcome, refresh) = s.run_with("/opt/a/Hyperbox.AppImage", Mode::OnStart);
+        assert_eq!(outcome, Integration::Done);
+        assert_eq!(
+            refresh,
+            Some(Refresh {
+                dbus_service: true,
+                icons: true,
+                desktop_database: true,
+            })
+        );
+
+        let (outcome, refresh) = s.run_with("/opt/a/Hyperbox.AppImage", Mode::OnStart);
+        assert_eq!(outcome, Integration::Done);
+        assert_eq!(refresh, None);
+
+        let (outcome, refresh) = s.run_with("/opt/b/Hyperbox.AppImage", Mode::OnStart);
+        assert_eq!(outcome, Integration::Done);
+        assert_eq!(
+            refresh,
+            Some(Refresh {
+                dbus_service: true,
+                icons: false,
+                desktop_database: true,
+            })
+        );
+    }
+
+    #[test]
+    fn register_waits_for_refresh_and_repairs_unchanged_files() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let s = Setup::new();
+        let app = AppImage {
+            path: "/opt/a/Hyperbox.AppImage".into(),
+            dir: s.mount.clone(),
+        };
+        let finished = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&finished);
+        let outcome = install_with(
+            &app.path,
+            appimage_icons(&app),
+            &s.data,
+            Mode::Register,
+            move |_, _| {
+                std::thread::sleep(Duration::from_millis(30));
+                flag.store(true, Ordering::SeqCst);
+            },
+        );
+        assert_eq!(outcome, Integration::Done);
+        assert!(
+            finished.load(Ordering::SeqCst),
+            "--register must wait for desktop refreshes before returning"
+        );
+
+        // Re-running --register when files already match still refreshes the session bus, icon
+        // cache and desktop database so an installer rerun repairs stale desktop state.
+        let (outcome, refresh) = s.run_with("/opt/a/Hyperbox.AppImage", Mode::Register);
+        assert_eq!(outcome, Integration::Done);
+        assert_eq!(
+            refresh,
+            Some(Refresh {
+                dbus_service: true,
+                icons: true,
+                desktop_database: true,
+            })
+        );
+
+        // Another install's desktop entry is left alone and triggers no refresh.
+        let other = Setup::new();
+        let entry = other.data.join(format!("applications/{APP_ID}.desktop"));
+        fs::create_dir_all(entry.parent().unwrap()).unwrap();
+        fs::write(&entry, DESKTOP_ENTRY).unwrap();
+        let (outcome, refresh) = other.run_with("/opt/a/Hyperbox.AppImage", Mode::Register);
+        assert_eq!(outcome, Integration::OtherInstall);
+        assert_eq!(refresh, None);
+    }
+
+    #[test]
+    fn stale_icon_theme_cache_triggers_refresh_even_when_icons_are_unchanged() {
+        let s = Setup::new();
+        assert_eq!(s.run("/opt/a/Hyperbox.AppImage"), Integration::Done);
+        let hicolor = s.data.join("icons/hicolor");
+        let cache = hicolor.join("icon-theme.cache");
+        let old = SystemTime::now() - Duration::from_secs(120);
+        fs::write(&cache, b"stale").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&cache)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        touch_dir(&hicolor, old);
+
+        let (outcome, refresh) = s.run_with("/opt/a/Hyperbox.AppImage", Mode::OnStart);
+        assert_eq!(outcome, Integration::Done);
+        assert_eq!(
+            refresh,
+            Some(Refresh {
+                dbus_service: false,
+                icons: true,
+                desktop_database: false,
+            })
+        );
+
+        // Once the cache is rebuilt (newer than the icons), a normal start does nothing.
+        let fresh = SystemTime::now() + Duration::from_secs(5);
+        fs::File::options()
+            .write(true)
+            .open(&cache)
+            .unwrap()
+            .set_modified(fresh)
+            .unwrap();
+        let (outcome, refresh) = s.run_with("/opt/a/Hyperbox.AppImage", Mode::OnStart);
+        assert_eq!(outcome, Integration::Done);
+        assert_eq!(refresh, None);
+    }
+
+    #[test]
+    fn refresh_rebuilds_existing_icon_cache_with_gtk_or_gtk4_tool() {
+        let s = Setup::new();
+        assert_eq!(s.run("/opt/a/Hyperbox.AppImage"), Integration::Done);
+        let hicolor = s.data.join("icons/hicolor");
+        fs::write(hicolor.join("icon-theme.cache"), b"stale").unwrap();
+
+        let bin = tempfile::tempdir().unwrap();
+        let log = bin.path().join("calls.log");
+        write_script(
+            &bin.path().join("gtk-update-icon-cache"),
+            &format!("echo \"gtk $*\" >> '{}'", log.display()),
+        );
+        write_script(
+            &bin.path().join("gtk4-update-icon-cache"),
+            &format!("echo \"gtk4 $*\" >> '{}'", log.display()),
+        );
+        write_script(
+            &bin.path().join("update-desktop-database"),
+            &format!("echo \"desktop $*\" >> '{}'", log.display()),
+        );
+
+        let mut reloaded = false;
+        refresh_desktop_with(
+            &s.data,
+            Refresh {
+                dbus_service: true,
+                icons: true,
+                desktop_database: true,
+            },
+            Some(bin.path().as_os_str()),
+            || {
+                reloaded = true;
+                Ok(())
+            },
+        );
+        assert!(reloaded);
+        let calls = fs::read_to_string(&log).unwrap();
+        let lines: Vec<&str> = calls.lines().collect();
+        assert_eq!(
+            lines,
+            [
+                format!("gtk -f -t -q {}", hicolor.display()),
+                format!("desktop {}", s.data.join("applications").display()),
+            ]
+        );
+
+        // When gtk-update-icon-cache fails, fall back to gtk4-update-icon-cache.
+        let _ = fs::remove_file(&log);
+        write_script(&bin.path().join("gtk-update-icon-cache"), "exit 1");
+        refresh_desktop_with(
+            &s.data,
+            Refresh {
+                dbus_service: false,
+                icons: true,
+                desktop_database: false,
+            },
+            Some(bin.path().as_os_str()),
+            || Ok(()),
+        );
+        let calls = fs::read_to_string(&log).unwrap();
+        assert_eq!(
+            calls.lines().collect::<Vec<_>>(),
+            [format!("gtk4 -f -t -q {}", hicolor.display())]
+        );
+    }
+
+    #[test]
+    fn refresh_invalidates_stale_icon_cache_by_bumping_dir_mtime_without_cache_tools() {
+        let s = Setup::new();
+        assert_eq!(s.run("/opt/a/Hyperbox.AppImage"), Integration::Done);
+        let hicolor = s.data.join("icons/hicolor");
+        let cache = hicolor.join("icon-theme.cache");
+        let old = SystemTime::now() - Duration::from_secs(60);
+        fs::write(&cache, b"stale").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&cache)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        touch_dir(&hicolor, old);
+
+        let empty_bin = tempfile::tempdir().unwrap();
+        refresh_icon_cache(&hicolor, Some(empty_bin.path().as_os_str()));
+
+        let dir_mtime = fs::metadata(&hicolor).unwrap().modified().unwrap();
+        let cache_mtime = fs::metadata(&cache).unwrap().modified().unwrap();
+        assert!(
+            whole_secs(dir_mtime) > whole_secs(cache_mtime),
+            "hicolor mtime must exceed stale cache mtime in whole seconds"
+        );
+        let icon = hicolor.join(format!("48x48/apps/{APP_ID}.png"));
+        assert!(!icon_cache_is_stale(&hicolor, &[icon]));
+
+        // Even when cache_mtime is in the current second, bumping still advances at least 1 s.
+        let now = SystemTime::now();
+        fs::File::options()
+            .write(true)
+            .open(&cache)
+            .unwrap()
+            .set_modified(now)
+            .unwrap();
+        touch_dir(&hicolor, now);
+        refresh_icon_cache(&hicolor, Some(empty_bin.path().as_os_str()));
+        let dir_mtime = fs::metadata(&hicolor).unwrap().modified().unwrap();
+        let cache_mtime = fs::metadata(&cache).unwrap().modified().unwrap();
+        assert!(whole_secs(dir_mtime) > whole_secs(cache_mtime));
+    }
+
+    #[test]
+    fn refresh_touches_hicolor_without_creating_icon_cache_when_none_exists() {
+        let s = Setup::new();
+        assert_eq!(s.run("/opt/a/Hyperbox.AppImage"), Integration::Done);
+        let hicolor = s.data.join("icons/hicolor");
+        let old = SystemTime::now() - Duration::from_secs(120);
+        touch_dir(&hicolor, old);
+
+        let bin = tempfile::tempdir().unwrap();
+        let marker = bin.path().join("ran");
+        write_script(
+            &bin.path().join("gtk-update-icon-cache"),
+            &format!("echo ran > '{}'", marker.display()),
+        );
+        write_script(
+            &bin.path().join("gtk4-update-icon-cache"),
+            &format!("echo ran > '{}'", marker.display()),
+        );
+
+        refresh_icon_cache(&hicolor, Some(bin.path().as_os_str()));
+        assert!(!marker.exists(), "must not create a new icon-theme.cache");
+        assert!(!hicolor.join("icon-theme.cache").exists());
+        let dir_mtime = fs::metadata(&hicolor).unwrap().modified().unwrap();
+        assert!(whole_secs(dir_mtime) > whole_secs(old));
     }
 }

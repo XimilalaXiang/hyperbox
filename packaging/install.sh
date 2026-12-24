@@ -1305,6 +1305,22 @@ linux_uninstall() {
         for icon in "$data_home"/icons/hicolor/*/apps/"$APP_ID".* "$data_home"/icons/hicolor/*/apps/"$APP_ID"-*; do
             [ -f "$icon" ] && rm -f "$icon"
         done
+        hicolor="$data_home/icons/hicolor"
+        if [ -f "$hicolor/icon-theme.cache" ]; then
+            gtk-update-icon-cache -f -t -q "$hicolor" >/dev/null 2>&1 ||
+                gtk4-update-icon-cache -f -t -q "$hicolor" >/dev/null 2>&1 ||
+                touch "$hicolor" 2>/dev/null || true
+        elif [ -d "$hicolor" ]; then
+            touch "$hicolor" 2>/dev/null || true
+        fi
+        if have update-desktop-database && [ -d "$data_home/applications" ]; then
+            update-desktop-database "$data_home/applications" >/dev/null 2>&1 || true
+        fi
+        if have busctl; then
+            busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig >/dev/null 2>&1 || true
+        elif have dbus-send; then
+            dbus-send --session --type=method_call --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.ReloadConfig >/dev/null 2>&1 || true
+        fi
         ok "Removed the launcher entry, the D-Bus service file and the icons."
         removed=1
     fi

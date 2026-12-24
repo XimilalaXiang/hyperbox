@@ -68,6 +68,7 @@ QtObject {
         s.theme = text(appearance, "theme", "desktop").split(":")[0]
         s.theme_light = text(appearance, "themeLight", "") !== ""
         s.layout = text(appearance, "layout", "classic")
+        s.reading_pane = text(appearance, "readingPane", "right")
         s.motion = text(appearance, "motion", "system")
         s.density = text(appearance, "density", "compact")
         s.previews = flag(appearance, "previews", true)

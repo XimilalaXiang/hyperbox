@@ -84,7 +84,7 @@ environment.systemPackages = [ inputs.hyperbox.packages.${pkgs.system}.default ]
 
 Sign-in: IMAP accounts and Microsoft (Outlook, Microsoft 365) work as in the releases. Gmail's one-click sign-in is only in the release builds: they carry Hyperbox's Google client, whose secret stays out of the public source. Here the Gmail sign-in stops and offers "Use an app password" (a Google app password, with 2-Step Verification on); that page also offers "Use your own Google app" (a "Desktop app" client from Google Cloud, with its JSON file). Or use the AppImage.
 
-On a Linux that is not NixOS, a program from Nix does not find the system's graphics drivers, and Hyperbox needs the GPU (it ends at start without it): start it through [nixGL](https://github.com/nix-community/nixGL), for example `nix run --impure github:nix-community/nixGL -- hyperbox`, or use the AppImage there.
+On a Linux that is not NixOS, a program from Nix does not find the system's graphics drivers, and Hyperbox then draws with the processor, which is slower: start it through [nixGL](https://github.com/nix-community/nixGL), for example `nix run --impure github:nix-community/nixGL -- hyperbox`, or use the AppImage there.
 
 `overlays.default` adds `pkgs.hyperbox` for an overlay setup. The package installs the desktop entry, the D-Bus service file, the icons and the AppStream entry.
 
@@ -105,6 +105,8 @@ The AppImage brings its own Qt. It has no browser engine: Hyperbox draws HTML ma
 ### Updates
 
 The AppImage updates itself. It looks for a new version at start and every 6 hours (one request to the releases of `daedlock/hyperbox`), downloads it in the background, and replaces the AppImage file when Hyperbox quits. If Hyperbox did not quit (for example, you logged out), the next start puts the new version in place first. The file keeps its name and its folder, so the launcher entry and the AppArmor profile stay right. If the AppImage is in a folder that you cannot write to, the update asks for your password (`pkexec`). Downloads wait in `/var/tmp/velopack/Hyperbox`.
+
+An AppImage manager (AppManager, AppImageUpdate) can update the file too: the AppImage names its version and its update source. You need no manager for updates.
 
 ### Remove the AppImage
 

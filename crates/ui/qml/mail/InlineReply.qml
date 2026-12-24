@@ -96,6 +96,11 @@ T.Control {
 
     readonly property bool hasModes: canReplyAll || canReplyList || canForward
     readonly property bool showFocus: body.activeFocus || fields.activeRow.input.activeFocus || forceState === "focus" || focusHeld
+    // How far the box's end is below the reader's: the row with Send moves up by it, over the text,
+    // so it stays in view in a long reply. It never covers the recipients.
+    property real below: 0
+    readonly property real footLift: Math.max(0, Math.min(below, foot.y - fields.y - fields.height))
+    readonly property alias foot: foot
     // The body, to focus it when the reply opens.
     readonly property alias editor: body
     readonly property alias sendButton: sendButton
@@ -484,93 +489,109 @@ T.Control {
             onRemoved: index => root.attachmentRemoved(index)
         }
 
-        FormatBar {
-            objectName: "formatBar"
-            visible: root.formatBarShown && !root.plainText
-            editor: body
-            Layout.leftMargin: 12
-            Layout.rightMargin: 12
-            Layout.topMargin: 4
-        }
-
-        // .hb-reply__foot: height 48px, padding 0 10px 0 12px, gap 2px.
-        RowLayout {
+        // The formatting bar and the row with Send. Lifted, only their drawing moves: the text and the
+        // page keep their layout.
+        T.Control {
+            id: foot
             Layout.fillWidth: true
-            Layout.fillHeight: false
-            Layout.preferredHeight: 48
-            Layout.leftMargin: 12
-            Layout.rightMargin: 10
-            spacing: 2
-            IconButton {
-                visible: root.canAttach
-                size: "sm"
-                onCard: true
-                icon.name: "paperclip"
-                text: qsTr("Attach files")
-                kbd: Keymap.hint("compose.attach")
-                onClicked: root.attachClicked()
+            implicitHeight: implicitContentHeight
+            transform: Translate { y: -root.footLift }
+            background: Rectangle {
+                visible: root.footLift > 0
+                color: Theme.surfaceCard
+                // The text under it takes no press here.
+                MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons }
             }
-            IconButton {
-                objectName: "formatToggle"
-                visible: !root.plainText
-                size: "sm"
-                onCard: true
-                icon.name: "type"
-                text: root.formatBarShown ? qsTr("Hide formatting") : qsTr("Formatting")
-                active: root.formatBarShown
-                onClicked: root.formatBarShown = !root.formatBarShown
-            }
-            IconButton {
-                size: "sm"
-                onCard: true
-                icon.name: "external"
-                text: qsTr("Pop out")
-                kbd: Keymap.hint("compose.popOut")
-                onClicked: root.popOutClicked()
-            }
-            IconButton {
-                size: "sm"
-                onCard: true
-                icon.name: "trash"
-                text: qsTr("Discard draft")
-                onClicked: root.discardClicked()
-            }
-            IconButton {
-                id: replyMore
-                objectName: "replyMore"
-                visible: root.canMore
-                size: "sm"
-                onCard: true
-                icon.name: "more"
-                text: qsTr("More")
-                onClicked: root.moreClicked(replyMore)
-            }
-            // .hb-reply__status: 400 12px/16px, fg-subtle (danger when saving failed), margin 0 8px 0 4px.
-            Label {
-                Layout.leftMargin: 4
-                Layout.rightMargin: 8
-                Layout.fillWidth: true
-                Layout.minimumWidth: 0
-                Layout.maximumWidth: Math.ceil(implicitWidth)
-                style: Theme.text.caption
-                color: root.statusError ? Theme.danger : Theme.fgSubtle
-                elide: Text.ElideRight
-                text: root.status
-                Accessible.role: Accessible.StaticText
-                Accessible.name: text
-            }
-            Item { Layout.fillWidth: true }
-            SendButton {
-                id: sendButton
-                Layout.leftMargin: 8
-                canSend: root.canSend && root.sendReason === ""
-                reason: root.sendReason
-                sending: root.sending
-                canSendLater: root.canSendLater
-                canArchive: root.canSendAndArchive
-                onSendClicked: root.send()
-                onSendLaterChosen: when => root.send(when)
-                onSendAndArchiveClicked: root.send(null, true)
+            contentItem: ColumnLayout {
+                spacing: 0
+                FormatBar {
+                    objectName: "formatBar"
+                    visible: root.formatBarShown && !root.plainText
+                    editor: body
+                    Layout.leftMargin: 12
+                    Layout.rightMargin: 12
+                    Layout.topMargin: 4
+                }
+                // .hb-reply__foot: height 48px, padding 0 10px 0 12px, gap 2px.
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: false
+                    Layout.preferredHeight: 48
+                    Layout.leftMargin: 12
+                    Layout.rightMargin: 10
+                    spacing: 2
+                    IconButton {
+                        visible: root.canAttach
+                        size: "sm"
+                        onCard: true
+                        icon.name: "paperclip"
+                        text: qsTr("Attach files")
+                        kbd: Keymap.hint("compose.attach")
+                        onClicked: root.attachClicked()
+                    }
+                    IconButton {
+                        objectName: "formatToggle"
+                        visible: !root.plainText
+                        size: "sm"
+                        onCard: true
+                        icon.name: "type"
+                        text: root.formatBarShown ? qsTr("Hide formatting") : qsTr("Formatting")
+                        active: root.formatBarShown
+                        onClicked: root.formatBarShown = !root.formatBarShown
+                    }
+                    IconButton {
+                        size: "sm"
+                        onCard: true
+                        icon.name: "external"
+                        text: qsTr("Pop out")
+                        kbd: Keymap.hint("compose.popOut")
+                        onClicked: root.popOutClicked()
+                    }
+                    IconButton {
+                        size: "sm"
+                        onCard: true
+                        icon.name: "trash"
+                        text: qsTr("Discard draft")
+                        onClicked: root.discardClicked()
+                    }
+                    IconButton {
+                        id: replyMore
+                        objectName: "replyMore"
+                        visible: root.canMore
+                        size: "sm"
+                        onCard: true
+                        icon.name: "more"
+                        text: qsTr("More")
+                        onClicked: root.moreClicked(replyMore)
+                    }
+                    // .hb-reply__status: 400 12px/16px, fg-subtle (danger when saving failed), margin 0 8px 0 4px.
+                    Label {
+                        Layout.leftMargin: 4
+                        Layout.rightMargin: 8
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        Layout.maximumWidth: Math.ceil(implicitWidth)
+                        style: Theme.text.caption
+                        color: root.statusError ? Theme.danger : Theme.fgSubtle
+                        elide: Text.ElideRight
+                        text: root.status
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: text
+                    }
+                    Item { Layout.fillWidth: true }
+                    SendButton {
+                        id: sendButton
+                        Layout.leftMargin: 8
+                        canSend: root.canSend && root.sendReason === ""
+                        reason: root.sendReason
+                        sending: root.sending
+                        canSendLater: root.canSendLater
+                        canArchive: root.canSendAndArchive
+                        onSendClicked: root.send()
+                        onSendLaterChosen: when => root.send(when)
+                        onSendAndArchiveClicked: root.send(null, true)
+                    }
+                }
             }
         }
     }

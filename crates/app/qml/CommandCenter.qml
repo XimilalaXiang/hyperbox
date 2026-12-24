@@ -63,7 +63,13 @@ Item {
         prefix: center.activeSources.find(source => source.prefix)?.prefix ?? ""
         placeholder: center.activeSources.find(source => source.placeholder)?.placeholder ?? qsTr("Type a command")
         shortcutLink: center.activeSources.some(source => source.showShortcuts)
-        groups: box.visible ? center.collect(center.activeSources, box.query) : []
+        // The groups on show when the palette starts to close: the picked command can change what
+        // the sources list, and the list must not change while it fades out.
+        property var leaving: null
+        groups: leaving ?? (visible ? center.collect(center.activeSources, query) : [])
+        onAboutToHide: leaving = groups
+        onAboutToShow: leaving = null
+        onClosed: leaving = null
         onActivated: item => Qt.callLater(item.run)
         onShortcutsRequested: center.showShortcuts()
     }

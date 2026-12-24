@@ -15,6 +15,12 @@ pub mod qobject {
         pub fn hyperbox_app_qt_quit();
         /// Ends the event loop when a component of `engine` fails to load (`quit.cpp`).
         pub fn hyperbox_app_exit_on_failed_load(engine: Pin<&mut QQmlApplicationEngine>);
+        include!("graphics.h");
+        /// Ends the event loop when Qt cannot start the main window's graphics (`graphics.cpp`).
+        pub fn hyperbox_app_exit_on_failed_graphics(
+            engine: Pin<&mut QQmlApplicationEngine>,
+            exit_code: i32,
+        );
     }
 
     extern "RustQt" {
@@ -23,8 +29,8 @@ pub mod qobject {
         #[qml_singleton]
         /// The system draws the app's menu bar (macOS): Main makes MacMenuBar.
         #[qproperty(bool, native_menu_bar, READ, CONSTANT, cxx_name = "nativeMenuBar")]
-        /// The window's content can run under the system's title bar (macOS, Windows):
-        /// WindowChrome then makes the title bar's work the app's.
+        /// The window's content can run in the title bar's place (`platform::TitleBar`; not
+        /// where the desktop decides): WindowChrome then makes the title bar's work the app's.
         #[qproperty(
             bool,
             content_under_title_bar,
@@ -33,7 +39,7 @@ pub mod qobject {
             cxx_name = "contentUnderTitleBar"
         )]
         /// The app draws the window buttons at the window's top-right corner while its content
-        /// runs under the title bar (Windows): Main shows WindowButtons.
+        /// runs under the title bar (Windows, Linux): Main shows WindowButtons.
         #[qproperty(
             bool,
             app_window_buttons,
@@ -41,6 +47,9 @@ pub mod qobject {
             CONSTANT,
             cxx_name = "appWindowButtons"
         )]
+        /// The app draws the window's frame too while it draws the title bar's place (Linux):
+        /// the window's flags take the system's away, and Main shows WindowEdge.
+        #[qproperty(bool, app_window_frame, READ, CONSTANT, cxx_name = "appWindowFrame")]
         /// The menu word for a new message: "Compose", or "New Message" where the system's
         /// menus say so.
         #[qproperty(QString, compose_word, READ, CONSTANT, cxx_name = "composeWord")]
@@ -87,7 +96,7 @@ pub mod qobject {
         #[cxx_name = "placeMaximizeButton"]
         fn place_maximize_button(self: &Platform, x: f64, y: f64, width: f64, height: f64);
         /// Opens the window's system menu at a point in the window (a right click on the top
-        /// edge, Windows).
+        /// edge, Windows and Wayland).
         #[qinvokable]
         #[cxx_name = "showWindowMenu"]
         fn show_window_menu(self: &Platform, x: f64, y: f64);
@@ -96,10 +105,13 @@ pub mod qobject {
 
 use cxx_qt_lib::QString;
 
+use crate::platform::TitleBar;
+
 pub struct PlatformRust {
     native_menu_bar: bool,
     content_under_title_bar: bool,
     app_window_buttons: bool,
+    app_window_frame: bool,
     compose_word: QString,
     system_name: QString,
     install_label: QString,
@@ -148,10 +160,12 @@ impl qobject::Platform {
 impl Default for PlatformRust {
     fn default() -> Self {
         let platform = crate::platform::current();
+        let title_bar = platform.title_bar();
         Self {
             native_menu_bar: platform.native_menu_bar(),
-            content_under_title_bar: platform.content_under_title_bar(),
-            app_window_buttons: platform.app_window_buttons(),
+            content_under_title_bar: title_bar != TitleBar::System,
+            app_window_buttons: matches!(title_bar, TitleBar::AppButtons | TitleBar::AppFrame),
+            app_window_frame: title_bar == TitleBar::AppFrame,
             compose_word: QString::from(platform.compose_word()),
             system_name: QString::from(hyperbox_desktop::info::os_name().as_str()),
             install_label: QString::from(platform.install_label()),

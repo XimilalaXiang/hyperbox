@@ -121,6 +121,7 @@ fn one_version(name: String, bg: [f64; 3], fg: Option<[f64; 3]>, accent: [f64; 3
     let seed = Seed {
         accent: Some(a),
         neutral: Some(neutral),
+        code: None,
         tokens: BTreeMap::new(),
     };
     let dark = ground.l < 0.5;

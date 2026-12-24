@@ -15,7 +15,11 @@ import "../../../ui/tests/support"
 // keyboard-refused, keyboard-types, keyboard-replace, keyboard-recorded, keyboard-removed,
 // keyboard-many-own, keyboard-problems, keyboard-problems-unreadable, keyboard-search,
 // keyboard-search-none, keyboard-search-keys, keyboard-search-keys-none,
-// keyboard-search-keys-cleared, keyboard-reset, keyboard-reset-done, keyboard-record-reduced.
+// keyboard-search-keys-cleared, keyboard-reset, keyboard-reset-done, keyboard-record-reduced,
+// keyboard-preset (Superhuman's keys), keyboard-preset-focus, keyboard-preset-open,
+// keyboard-preset-saved (a key of one's own that is built in too), keyboard-preset-toast,
+// keyboard-preset-clash (the dialog), keyboard-preset-aside, keyboard-preset-gmail (Gmail's keys),
+// keyboard-preset-gmail-larger (with the larger text size).
 // Before it saves, the capture prints what LayoutAudit finds wrong in the layout ("layout: …").
 Item {
     id: test
@@ -36,6 +40,10 @@ Item {
         { action: "mail.goStarred", keys: "G,G" }, { action: "mail.goStarred", keys: "Ctrl+3" },
         { action: "mail.goStarred", keys: "Alt+S" }, { action: "mail.goStarred", keys: "Ctrl+Shift+8" },
         { action: "mail.star", keys: "Ctrl+S" }])
+    // Two that Superhuman needs, one that is free.
+    readonly property string clashingKeys: JSON.stringify([
+        { action: "app.commandPalette", keys: "Ctrl+Shift+P" }, { action: "calendar.today", keys: "B" },
+        { action: "mail.archive", keys: "Y" }])
     readonly property string problemKeys: JSON.stringify([
         { action: "app.commandPalette", keys: "Ctrl+P" }, { action: "mail.archive", keys: "Y" },
         { action: "mail.goStarred", keys: "G,G" }, { action: "mail.star", keys: "Ctrl+S" },
@@ -48,13 +56,15 @@ Item {
         look.setValue("theme", "hyperbox")
         look.setValue("layout", "islands")
         look.setValue("motion", view.endsWith("-reduced") ? "reduced" : "full")
-        look.setValue("textSize", "default")
+        look.setValue("textSize", view.endsWith("-larger") ? "larger" : "default")
         look.setValue("font", "")
         look.sync()
         keyboard.setValue("keymap", view === "keyboard-first" ? ""
             : view === "keyboard-many-own" ? test.manyKeys
+            : view === "keyboard-preset-clash" || view === "keyboard-preset-aside" ? test.clashingKeys
             : view.startsWith("keyboard-problems-unreadable") ? "[{ not json"
             : view.startsWith("keyboard-problems") || view === "keyboard-reset" ? test.problemKeys : test.demoKeys)
+        keyboard.setValue("preset", view === "keyboard-preset" ? "superhuman" : view.startsWith("keyboard-preset-gmail") ? "gmail" : "")
         keyboard.sync()
         mainLoader.active = true
     }
@@ -161,6 +171,24 @@ Item {
         case "keyboard-search-keys-cleared":
             page.setKeySearch(true)
             Qt.callLater(() => { page.searchRecorder.add({ keys: "Ctrl+Shift+M", hint: "Ctrl Shift M" }); Qt.callLater(() => page.clearSearch()) })
+            break
+        case "keyboard-preset-focus":
+            page.presetControl.trigger.forceActiveFocus(Qt.TabFocusReason)
+            break
+        case "keyboard-preset-open":
+            Qt.callLater(() => page.presetControl.openList())
+            break
+        case "keyboard-preset-saved":
+            Keymap.add("mail.goArchive", "G,E")
+            Keymap.setPreset("superhuman")
+            page.search.text = "go to archive"
+            break
+        case "keyboard-preset-toast":
+        case "keyboard-preset-clash":
+            page.choosePreset("superhuman")
+            break
+        case "keyboard-preset-aside":
+            page.switchPreset("superhuman", 2)
             break
         case "keyboard-reset":
             page.askReset(null)

@@ -1,10 +1,11 @@
 //! `KeymapEngine`: the keymap (`hyperbox-keymap`) for QML. QML reads it through the `Keymap`
 //! singleton (`qml/foundation/Keymap.qml`), which parses `table` once per change; the app keeps
-//! `saved` in its settings and gives it back with `load` at start.
+//! `savedPreset` and `saved` in its settings and gives them back with `load` at start.
 //!
-//! Undo is one level, for the last toast only: a remove, a replace, a reset or a removed problem
-//! keeps a copy of the keymap from before it (`Keymap` is `Clone`), and `undo` puts it back. A
-//! plain add drops the copy, so an Undo can never take back a key added after its act.
+//! Undo is one level, for the last toast only: a remove, a replace, a reset, a change of preset or
+//! a removed problem keeps a copy of the keymap from before it (`Keymap` is `Clone`), and `undo`
+//! puts it back. A plain add drops the copy, so an Undo can never take back a key added after its
+//! act.
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -20,6 +21,9 @@ pub mod qobject {
         #[qproperty(QString, table, READ, NOTIFY)]
         /// The person's own keys, as the app saves them: empty for none.
         #[qproperty(QString, saved, READ, NOTIFY)]
+        /// The chosen preset, as the app saves it: empty for a person who chose none. The preset
+        /// in use is the table's `preset`.
+        #[qproperty(QString, saved_preset, cxx_name = "savedPreset", READ, NOTIFY)]
         /// The system the keymap is for: "linux", "macos" or "windows" (its own keys, the keys
         /// that type text there, the words of a page about keys).
         #[qproperty(QString, os, READ, CONSTANT)]
@@ -27,10 +31,27 @@ pub mod qobject {
         #[qproperty(bool, can_undo, cxx_name = "canUndo", READ, NOTIFY)]
         type KeymapEngine = super::KeymapEngineRust;
 
-        /// The person's saved keys, on a system that draws the menu bar or not. Entries that do
-        /// not work any more are left out and listed in the table's `problems`.
+        /// The person's saved preset and keys, on a system that draws the menu bar or not. A
+        /// preset this version does not have is the default one. Entries that do not work any
+        /// more are left out and listed in the table's `problems`.
         #[qinvokable]
-        fn load(self: Pin<&mut KeymapEngine>, native_menu_bar: bool, saved: &QString);
+        fn load(
+            self: Pin<&mut KeymapEngine>,
+            native_menu_bar: bool,
+            preset: &QString,
+            saved: &QString,
+        );
+        /// The keys of the person's own that work now and would not with the preset `id`: a JSON
+        /// list as the table's `problems`, with no change.
+        #[qinvokable]
+        #[cxx_name = "presetClashes"]
+        fn preset_clashes(self: &KeymapEngine, id: &QString) -> QString;
+        /// Takes the built-in keys of the preset `id`. The person's own keys stay; one that
+        /// clashes is set aside in the table's `problems`. It can be undone. False: nothing
+        /// changed.
+        #[qinvokable]
+        #[cxx_name = "setPreset"]
+        fn set_preset(self: Pin<&mut KeymapEngine>, id: &QString) -> bool;
         /// Gives `action` a key of the person's own (portable text, `Ctrl+Shift+L` or `G,I`).
         /// With `replace`, a key of the person's own that blocks it goes. The answer is JSON:
         /// `{ ok, removed }` or `{ ok: false, reason, clashes }`. A replace can be undone.
@@ -95,14 +116,15 @@ use std::pin::Pin;
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::QString;
 use hyperbox_keymap::{
-    Keymap, Os, Sequence, System, add_json, check_json, press_json, press_text, refusal_json,
-    table_json,
+    Keymap, Os, Sequence, System, add_json, check_json, press_json, press_text, problems_json,
+    refusal_json, table_json,
 };
 
 pub struct KeymapEngineRust {
     map: Keymap,
     table: QString,
     saved: QString,
+    saved_preset: QString,
     os: QString,
     can_undo: bool,
     /// The keymap before the last act that can be undone.
@@ -118,6 +140,7 @@ impl Default for KeymapEngineRust {
         Self {
             table: QString::from(&table_json(&map)),
             saved: QString::default(),
+            saved_preset: QString::default(),
             os: QString::from(match Os::current() {
                 Os::Linux => "linux",
                 Os::MacOs => "macos",
@@ -131,22 +154,41 @@ impl Default for KeymapEngineRust {
 }
 
 impl qobject::KeymapEngine {
-    fn load(mut self: Pin<&mut Self>, native_menu_bar: bool, saved: &QString) {
+    fn load(mut self: Pin<&mut Self>, native_menu_bar: bool, preset: &QString, saved: &QString) {
         let map = Keymap::load(
             System {
                 os: Os::current(),
                 native_menu_bar,
             },
+            &preset.to_string(),
             &saved.to_string(),
         );
-        // What was just read is what the app has saved: no `savedChanged`, so a load never
-        // writes the settings (a text that did not read stays until the person changes a key).
+        // What was just read is what the app has saved: no `savedChanged` or
+        // `savedPresetChanged`, so a load never writes the settings (a text that did not read
+        // stays until the person changes a key, a newer version's preset until they switch).
         let normal = QString::from(&map.saved());
         let mut rust = self.as_mut().rust_mut();
         rust.map = map;
         rust.saved = normal;
+        rust.saved_preset = preset.clone();
         rust.before = None;
         self.publish();
+    }
+
+    fn preset_clashes(&self, id: &QString) -> QString {
+        QString::from(&problems_json(
+            &self.rust().map.preset_clashes(&id.to_string()),
+        ))
+    }
+
+    fn set_preset(mut self: Pin<&mut Self>, id: &QString) -> bool {
+        let before = self.rust().map.clone();
+        if !self.as_mut().rust_mut().map.set_preset(&id.to_string()) {
+            return false;
+        }
+        self.as_mut().rust_mut().before = Some(before);
+        self.publish();
+        true
     }
 
     fn add(mut self: Pin<&mut Self>, action: &QString, keys: &QString, replace: bool) -> QString {
@@ -278,6 +320,11 @@ impl qobject::KeymapEngine {
         if saved != self.rust().saved {
             self.as_mut().rust_mut().saved = saved;
             self.as_mut().saved_changed();
+        }
+        let saved_preset = QString::from(self.rust().map.saved_preset());
+        if saved_preset != self.rust().saved_preset {
+            self.as_mut().rust_mut().saved_preset = saved_preset;
+            self.as_mut().saved_preset_changed();
         }
     }
 }
