@@ -9,7 +9,8 @@
 //! with no window.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use tokio::sync::mpsc;
 use windows::Data::Xml::Dom::XmlDocument;
@@ -34,6 +35,10 @@ const GROUP: &str = "mail";
 const ACTION: &str = "action:";
 /// The toast's default activation argument: this, then its notice number.
 const NOTICE: &str = "notice:";
+/// The activation argument's value for this process: a toast from an earlier run must not act on a
+/// notice that happens to have the same number in this one.
+const RUN: &str = "run:";
+static RUN_ID: OnceLock<String> = OnceLock::new();
 /// The notices of the connected [`System`], for a COM activation that arrives on its own thread.
 /// `shown` keeps an id after its WinRT event, so the other activation path does not raise the
 /// window a second time for a `join` button or another action.
@@ -84,23 +89,40 @@ impl Permission {
     }
 }
 
-/// The notice and button action in a toast activation argument, or `None` for an older toast
-/// that has no notice number.
+fn run_id() -> &'static str {
+    RUN_ID.get_or_init(|| {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        format!("{}-{nanos}", std::process::id())
+    })
+}
+
+/// The notice and button action in a toast activation argument. `None` for an older toast, or a
+/// toast from an earlier process, so it only raises the window and never acts on a new notice.
 fn decode_activation(arguments: &str) -> Option<(NoticeId, Option<String>)> {
     let mut id = None;
     let mut action = None;
+    let mut run = None;
     for part in arguments.split('|') {
         if let Some(rest) = part.strip_prefix(ACTION) {
             action = Some(rest.to_owned());
         } else if let Some(rest) = part.strip_prefix(NOTICE) {
             id = rest.parse::<u32>().ok().map(|n| NoticeId::new(SERVICE, n));
+        } else if let Some(rest) = part.strip_prefix(RUN) {
+            run = Some(rest);
         }
+    }
+    if !run.is_some_and(|r| r == run_id()) {
+        return None;
     }
     id.map(|id| (id, action))
 }
 
-/// Passes a COM toast activation to the connected notifier. Returns false when this process is
-/// not showing that notice (or has no notifier), so the caller raises the window as a fallback.
+/// Passes a COM toast activation to the connected notifier. Returns false when the arguments are
+/// from another run or an older toast, when this process is not showing that notice, or when it
+/// has no notifier. The caller then raises the window as the fallback.
 pub fn toast_activated(arguments: &str) -> bool {
     let Some((id, action)) = decode_activation(arguments) else {
         return false;
@@ -169,10 +191,12 @@ fn escape(text: &str) -> String {
 }
 
 /// The toast's XML: the summary, the body and the buttons. Both the body and each button carry
-/// the notice number, because a COM activation receives only the argument, never the tag.
+/// this run and the notice number, because a COM activation receives only the argument, never the
+/// tag.
 fn toast_xml(number: u32, notice: &Notice<'_>) -> String {
+    let run = run_id();
     let mut xml = format!(
-        "<toast launch=\"{NOTICE}{number}\"><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text>\
+        "<toast launch=\"{RUN}{run}|{NOTICE}{number}\"><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text>\
          </binding></visual>",
         escape(notice.summary),
         escape(notice.body)
@@ -181,7 +205,7 @@ fn toast_xml(number: u32, notice: &Notice<'_>) -> String {
         xml.push_str("<actions>");
         for (action, label) in notice.buttons {
             xml.push_str(&format!(
-                "<action content=\"{}\" arguments=\"{ACTION}{}|{NOTICE}{number}\" activationType=\"foreground\"/>",
+                "<action content=\"{}\" arguments=\"{ACTION}{}|{RUN}{run}|{NOTICE}{number}\" activationType=\"foreground\"/>",
                 escape(label),
                 escape(action)
             ));
@@ -201,7 +225,6 @@ impl System {
         toast.SetGroup(&HSTRING::from(GROUP))?;
         let id = NoticeId::new(SERVICE, number);
         let sender = self.sender.clone();
-        let clicked = id.clone();
         toast.Activated(&TypedEventHandler::<ToastNotification, IInspectable>::new(
             move |_, args| {
                 let arguments = args
@@ -210,12 +233,13 @@ impl System {
                     .and_then(|a| a.Arguments().ok())
                     .map(|a| a.to_string())
                     .unwrap_or_default();
-                let (id, action) = decode_activation(&arguments).unwrap_or((clicked.clone(), None));
-                let _ = sender.send(NoticeEvent::Activated {
-                    id,
-                    token: None,
-                    action,
-                });
+                if let Some((id, action)) = decode_activation(&arguments) {
+                    let _ = sender.send(NoticeEvent::Activated {
+                        id,
+                        token: None,
+                        action,
+                    });
+                }
                 Ok(())
             },
         ))?;
@@ -348,9 +372,15 @@ mod tests {
             xml.contains("<text>R&amp;D &quot;plans&quot; </text>"),
             "{xml}"
         );
-        assert!(xml.contains("launch=\"notice:1\""), "{xml}");
+        let run = run_id();
         assert!(
-            xml.contains("content=\"Archive\" arguments=\"action:archive|notice:1\""),
+            xml.contains(&format!("launch=\"run:{run}|notice:1\"")),
+            "{xml}"
+        );
+        assert!(
+            xml.contains(&format!(
+                "content=\"Archive\" arguments=\"action:archive|run:{run}|notice:1\""
+            )),
             "{xml}"
         );
     }
@@ -362,7 +392,9 @@ mod tests {
             sender,
             shown: HashSet::from([7]),
         });
-        assert!(toast_activated("action:archive|notice:7"));
+        let run = run_id();
+        let current = format!("action:archive|run:{run}|notice:7");
+        assert!(toast_activated(&current));
         assert_eq!(
             events.try_recv().unwrap(),
             NoticeEvent::Activated {
@@ -371,22 +403,29 @@ mod tests {
                 action: Some("archive".into()),
             }
         );
-        assert!(!toast_activated("action:archive|notice:8"));
+        assert!(!toast_activated(&format!(
+            "action:archive|run:{run}|notice:8"
+        )));
+        // The same notice number in a new run must not receive the old toast's action.
+        assert!(!toast_activated("action:archive|run:old-run|notice:7"));
         *ACTIVE.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     #[test]
     fn activation_arguments_identify_the_notice_and_button() {
-        let (id, action) = decode_activation("notice:7").unwrap();
+        let run = run_id();
+        let (id, action) = decode_activation(&format!("run:{run}|notice:7")).unwrap();
         assert_eq!(id, NoticeId::new(SERVICE, 7));
         assert_eq!(action, None);
 
-        let (id, action) = decode_activation("action:archive|notice:12").unwrap();
+        let (id, action) =
+            decode_activation(&format!("action:archive|run:{run}|notice:12")).unwrap();
         assert_eq!(id, NoticeId::new(SERVICE, 12));
         assert_eq!(action.as_deref(), Some("archive"));
 
         assert!(decode_activation("").is_none());
         assert!(decode_activation("action:archive").is_none());
+        assert!(decode_activation("action:archive|run:old-run|notice:12").is_none());
     }
 
     #[test]
