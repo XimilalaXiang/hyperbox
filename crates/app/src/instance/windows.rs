@@ -172,19 +172,18 @@ impl Instance {
     pub fn stop_accepting(&self) {
         self.stopped
             .store(true, std::sync::atomic::Ordering::Release);
-        // Close the activation pipe first: a DCOM click during the quit must start a new process,
-        // not hand itself to this one while its readers are stopping.
+        // Stop the activation reader before closing its synchronous pipe: CloseHandle can block
+        // while the reader waits in ConnectNamedPipe. Once it has stopped, closing the pipe still
+        // happens before the slower launcher reader stop, so a DCOM click during quit starts a new
+        // process instead of handing itself to this one.
+        if let Some(name) = &self.activation_name {
+            self.stop_reader(name, &self.activation_reader);
+        }
         if let Some(pipe) = &self.activation_pipe {
             pipe.close();
         }
         self.stop_reader(&self.name, &self.reader);
-        if let Some(name) = &self.activation_name {
-            self.stop_reader(name, &self.activation_reader);
-        }
         self.pipe.close();
-        if let Some(pipe) = &self.activation_pipe {
-            pipe.close();
-        }
     }
 
     fn stop_reader(
