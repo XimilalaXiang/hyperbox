@@ -172,6 +172,11 @@ impl Instance {
     pub fn stop_accepting(&self) {
         self.stopped
             .store(true, std::sync::atomic::Ordering::Release);
+        // Close the activation pipe first: a DCOM click during the quit must start a new process,
+        // not hand itself to this one while its readers are stopping.
+        if let Some(pipe) = &self.activation_pipe {
+            pipe.close();
+        }
         self.stop_reader(&self.name, &self.reader);
         if let Some(name) = &self.activation_name {
             self.stop_reader(name, &self.activation_reader);
